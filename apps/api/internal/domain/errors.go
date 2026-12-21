@@ -16,4 +16,6 @@ var (
 	ErrPendingTransfer       = errors.New("pending transfer exists")
 	ErrTransferNotPending    = errors.New("transfer not pending")
 	ErrTransferExpired       = errors.New("transfer expired")
+	ErrMagicLinkInvalid      = errors.New("magic link invalid")
+	ErrMagicLinkExpired      = errors.New("magic link expired")
 )

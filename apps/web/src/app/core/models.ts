@@ -1,7 +1,8 @@
 export type Role = 'organizador' | 'operario_puerta' | 'asistente';
 export type EventStatus = 'draft' | 'live' | 'finished';
 export type GateStatus = 'active' | 'paused';
-export type TicketStatus = 'valid' | 'checked_in' | 'revoked';
+export type TicketStatus = 'valid' | 'checked_in' | 'checked_out' | 'revoked';
+export type ReentryPolicy = 'none' | 'limited' | 'unlimited';
 
 export interface User {
   id: string;
@@ -33,6 +34,8 @@ export interface Zone {
   capacity: number;
   colorHex: string;
   allowReentry: boolean;
+  reentryPolicy: ReentryPolicy;
+  maxReentries: number;
   createdAt: string;
 }
 
@@ -62,6 +65,8 @@ export interface Ticket {
   seatLabel: string | null;
   status: TicketStatus;
   checkedInAt: string | null;
+  exitedAt: string | null;
+  reentriesUsed: number;
   lastGateId: string | null;
   externalRef: string | null;
   createdAt: string;
@@ -133,6 +138,8 @@ export const ACCESS_RESULT_LABEL: Record<string, string> = {
   rejected_capacity_full: 'Aforo completo',
   rejected_invalid_qr: 'QR inválido',
   rejected_gate_paused: 'Puerta pausada',
+  rejected_reentry_not_allowed: 'Reentrada no permitida',
+  rejected_reentry_limit: 'Límite de reentradas',
 };
 
 export interface SearchCatalog {
@@ -156,8 +163,36 @@ export const EVENT_STATUS_LABEL: Record<EventStatus, string> = {
 export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   valid: 'Válido',
   checked_in: 'Dentro',
+  checked_out: 'Fuera',
   revoked: 'Revocado',
 };
+
+export const REENTRY_POLICY_LABEL: Record<ReentryPolicy, string> = {
+  none: 'Sin reentrada',
+  limited: 'Hasta N reentradas',
+  unlimited: 'Ilimitada',
+};
+
+export function reentryPolicyLabel(zone: Pick<Zone, 'reentryPolicy' | 'maxReentries' | 'allowReentry'>): string {
+  const policy = zone.reentryPolicy || (zone.allowReentry ? 'unlimited' : 'none');
+  if (policy === 'limited') {
+    return zone.maxReentries === 1 ? 'Hasta 1 reentrada' : `Hasta ${zone.maxReentries} reentradas`;
+  }
+  if (policy === 'unlimited') {
+    return 'Ilimitada';
+  }
+  return 'Sin reentrada';
+}
+
+export function occupancyAlertLabel(percent: number): string | null {
+  if (percent >= 95) {
+    return 'Crítico ≥95 %';
+  }
+  if (percent >= 85) {
+    return 'Aviso 85 %';
+  }
+  return null;
+}
 
 export interface ZoneOccupancy {
   zone_id: string;
@@ -291,6 +326,8 @@ export const REJECTION_LABEL: Record<string, string> = {
   rejected_invalid_qr: 'QR inválido',
   rejected_capacity_full: 'Aforo completo',
   rejected_gate_paused: 'Puerta pausada',
+  rejected_reentry_not_allowed: 'Reentrada no permitida',
+  rejected_reentry_limit: 'Límite de reentradas',
 };
 
 export interface AuditRow {
@@ -386,3 +423,15 @@ export const TRANSFER_STATUS_LABEL: Record<TransferStatus, string> = {
   cancelled: 'Cancelada',
   expired: 'Caducada',
 };
+
+export interface MagicLinkResponse {
+  token: string;
+  url: string;
+  expiresAt: string;
+}
+
+export interface MagicPassResponse {
+  ticket: TicketPass;
+  expiresAt: string;
+  revoked: boolean;
+}

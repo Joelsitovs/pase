@@ -12,6 +12,10 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/transfer').then((m) => m.TransferPage),
   },
   {
+    path: 'pass/magic/:token',
+    loadComponent: () => import('./pages/magic-pass').then((m) => m.MagicPassPage),
+  },
+  {
     path: '',
     canActivate: [authGuard],
     loadComponent: () => import('./layout/shell').then((m) => m.Shell),

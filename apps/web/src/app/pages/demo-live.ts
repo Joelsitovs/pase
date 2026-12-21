@@ -54,7 +54,7 @@ interface GateResult {
                 <p class="eyebrow">{{ ticket.event.city }} · {{ ticket.event.venueName }}</p>
                 <h2>{{ ticket.event.name }}</h2>
               </div>
-              <span class="status" [attr.data-status]="ticket.status">{{ ticket.status === 'revoked' ? 'Revocado' : ticket.status === 'checked_in' ? 'Dentro' : 'Válido' }}</span>
+              <span class="status" [attr.data-status]="ticket.status">{{ ticket.status === 'revoked' ? 'Revocado' : ticket.status === 'checked_in' ? 'Dentro' : ticket.status === 'checked_out' ? 'Fuera' : 'Válido' }}</span>
             </header>
             <dl class="wallet-meta">
               <div>
@@ -95,7 +95,14 @@ interface GateResult {
         }
 
         <div class="demo-actions">
-          <button type="button" class="primary-btn" [disabled]="busy()" (click)="scanLive()">Escanear QR vivo ahora</button>
+          <div class="mode-toggle" role="group" aria-label="Entrada / Salida">
+            <button type="button" class="ghost-btn" [class.active]="scanAction() === 'entry'" (click)="scanAction.set('entry')">Entrada</button>
+            <button type="button" class="ghost-btn" [class.active]="scanAction() === 'exit'" (click)="scanAction.set('exit')">Salida</button>
+          </div>
+          <button type="button" class="primary-btn" [disabled]="busy()" (click)="scanLive()">
+            {{ scanAction() === 'exit' ? 'Escanear salida ahora' : 'Escanear QR vivo ahora' }}
+          </button>
+          <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanExit()">Registrar salida de prueba</button>
           <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanExpired()">Intentar colarse con captura caducada</button>
           <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanRace()">Intentar doble entrada simultánea</button>
           <button type="button" class="secondary-btn" [disabled]="busy()" (click)="tryAntiFraudTransfer()">Probar cesión anti-estafa</button>
@@ -134,6 +141,11 @@ interface GateResult {
               <header>
                 <strong>{{ zone.name }}</strong>
                 <span class="percent-badge">{{ zone.percent.toFixed(1) }}%</span>
+              @if (zone.percent >= 95) {
+                <span class="threshold-badge" data-tone="red">Crítico ≥95 %</span>
+              } @else if (zone.percent >= 85) {
+                <span class="threshold-badge" data-tone="amber">Aviso 85 %</span>
+              }
               </header>
               <p class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</p>
               <div class="meter">
@@ -219,6 +231,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly rushNote = signal('');
   readonly transferNote = signal('');
   readonly payload = signal('');
+  readonly scanAction = signal<'entry' | 'exit'>('entry');
   readonly alerts = signal<FraudAlert[]>([]);
   readonly formatOccupancy = formatOccupancy;
   readonly Math = Math;
@@ -289,7 +302,17 @@ export class DemoLivePage implements OnInit, OnDestroy {
       toast.error('El pase todavía no tiene un código vivo');
       return;
     }
-    await this.validate(payload);
+    await this.validate(payload, true, this.scanAction());
+  }
+
+  async scanExit(): Promise<void> {
+    const payload = this.payload();
+    if (!payload) {
+      toast.error('El pase todavía no tiene un código vivo');
+      return;
+    }
+    this.scanAction.set('exit');
+    await this.validate(payload, true, 'exit');
   }
 
   async scanExpired(): Promise<void> {
@@ -498,7 +521,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
     }
   }
 
-  private async validate(payload: string, manageBusy = true): Promise<void> {
+  private async validate(payload: string, manageBusy = true, action: 'entry' | 'exit' = 'entry'): Promise<void> {
     const gate = this.gate();
     if (!gate) {
       toast.error('No hay una puerta activa para este pase');
@@ -508,7 +531,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
       this.busy.set(true);
     }
     try {
-      const response = await this.catalog.validateGate(gate.id, payload, 'entry');
+      const response = await this.catalog.validateGate(gate.id, payload, action);
       this.applyResult(response);
       await this.reloadMetrics();
       await this.reloadAlerts();

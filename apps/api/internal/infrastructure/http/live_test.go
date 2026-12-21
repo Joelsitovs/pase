@@ -233,7 +233,8 @@ func TestDemoEndpointsDisabledWithoutDemoMode(t *testing.T) {
 	webhooks := application.NewWebhookService(store, clock, "", false)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security)
+	passes := application.NewPassService(catalog, clock, "pase-test-magic-secret")
+	srv := httpinfra.NewServer(httpinfra.Config{MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
 	if err := seed.Apply(ctx, store); err != nil {
 		t.Fatal(err)
 	}

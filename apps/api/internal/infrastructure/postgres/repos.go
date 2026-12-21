@@ -191,17 +191,19 @@ func scanEvent(row pgx.Row) (domain.Event, error) {
 }
 
 func (s *Store) CreateZone(ctx context.Context, zone domain.Zone) error {
+	zone.SyncReentry()
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO zones (id, event_id, name, code, capacity, color_hex, allow_reentry, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-	`, zone.ID, zone.EventID, zone.Name, zone.Code, zone.Capacity, zone.ColorHex, zone.AllowReentry, zone.CreatedAt)
+		INSERT INTO zones (id, event_id, name, code, capacity, color_hex, allow_reentry, reentry_policy, max_reentries, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	`, zone.ID, zone.EventID, zone.Name, zone.Code, zone.Capacity, zone.ColorHex, zone.AllowReentry, zone.ReentryPolicy, zone.MaxReentries, zone.CreatedAt)
 	return mapErr(err)
 }
 
 func (s *Store) UpdateZone(ctx context.Context, zone domain.Zone) error {
+	zone.SyncReentry()
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE zones SET name=$2, code=$3, capacity=$4, color_hex=$5, allow_reentry=$6 WHERE id=$1
-	`, zone.ID, zone.Name, zone.Code, zone.Capacity, zone.ColorHex, zone.AllowReentry)
+		UPDATE zones SET name=$2, code=$3, capacity=$4, color_hex=$5, allow_reentry=$6, reentry_policy=$7, max_reentries=$8 WHERE id=$1
+	`, zone.ID, zone.Name, zone.Code, zone.Capacity, zone.ColorHex, zone.AllowReentry, zone.ReentryPolicy, zone.MaxReentries)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -244,25 +246,32 @@ func (s *Store) ListZonesByEvent(ctx context.Context, eventID uuid.UUID) ([]doma
 }
 
 func (s *Store) UpsertZoneByCode(ctx context.Context, zone domain.Zone) (domain.Zone, error) {
+	zone.SyncReentry()
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO zones (id, event_id, name, code, capacity, color_hex, allow_reentry, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		INSERT INTO zones (id, event_id, name, code, capacity, color_hex, allow_reentry, reentry_policy, max_reentries, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		ON CONFLICT (event_id, code) DO UPDATE SET
 			name=EXCLUDED.name,
 			capacity=EXCLUDED.capacity,
 			color_hex=EXCLUDED.color_hex,
-			allow_reentry=EXCLUDED.allow_reentry
-		RETURNING id, event_id, name, code, capacity, color_hex, allow_reentry, created_at
-	`, zone.ID, zone.EventID, zone.Name, zone.Code, zone.Capacity, zone.ColorHex, zone.AllowReentry, zone.CreatedAt)
+			allow_reentry=EXCLUDED.allow_reentry,
+			reentry_policy=EXCLUDED.reentry_policy,
+			max_reentries=EXCLUDED.max_reentries
+		RETURNING id, event_id, name, code, capacity, color_hex, allow_reentry, reentry_policy, max_reentries, created_at
+	`, zone.ID, zone.EventID, zone.Name, zone.Code, zone.Capacity, zone.ColorHex, zone.AllowReentry, zone.ReentryPolicy, zone.MaxReentries, zone.CreatedAt)
 	return scanZone(row)
 }
 
-const zoneSelect = `SELECT id, event_id, name, code, capacity, color_hex, allow_reentry, created_at FROM zones`
+const zoneSelect = `SELECT id, event_id, name, code, capacity, color_hex, allow_reentry, reentry_policy, max_reentries, created_at FROM zones`
 
 func scanZone(row pgx.Row) (domain.Zone, error) {
 	var z domain.Zone
-	err := row.Scan(&z.ID, &z.EventID, &z.Name, &z.Code, &z.Capacity, &z.ColorHex, &z.AllowReentry, &z.CreatedAt)
-	return z, mapErr(err)
+	err := row.Scan(&z.ID, &z.EventID, &z.Name, &z.Code, &z.Capacity, &z.ColorHex, &z.AllowReentry, &z.ReentryPolicy, &z.MaxReentries, &z.CreatedAt)
+	if err != nil {
+		return z, mapErr(err)
+	}
+	z.SyncReentry()
+	return z, nil
 }
 
 func (s *Store) CreateGate(ctx context.Context, gate domain.Gate) error {
@@ -391,17 +400,17 @@ func (s *Store) UnpauseAllGates(ctx context.Context) error {
 
 func (s *Store) CreateTicket(ctx context.Context, ticket domain.Ticket) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO tickets (id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, last_gate_id, external_ref, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-	`, ticket.ID, ticket.EventID, ticket.ZoneID, ticket.HolderName, ticket.HolderEmail, ticket.SeatLabel, ticket.TOTPSecret, ticket.Status, ticket.CheckedInAt, ticket.LastGateID, ticket.ExternalRef, ticket.CreatedAt)
+		INSERT INTO tickets (id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, exited_at, reentries_used, last_gate_id, external_ref, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+	`, ticket.ID, ticket.EventID, ticket.ZoneID, ticket.HolderName, ticket.HolderEmail, ticket.SeatLabel, ticket.TOTPSecret, ticket.Status, ticket.CheckedInAt, ticket.ExitedAt, ticket.ReentriesUsed, ticket.LastGateID, ticket.ExternalRef, ticket.CreatedAt)
 	return mapErr(err)
 }
 
 func (s *Store) UpdateTicket(ctx context.Context, ticket domain.Ticket) error {
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE tickets SET zone_id=$2, holder_name=$3, holder_email=$4, seat_label=$5, status=$6, checked_in_at=$7, last_gate_id=$8, external_ref=$9
+		UPDATE tickets SET zone_id=$2, holder_name=$3, holder_email=$4, seat_label=$5, status=$6, checked_in_at=$7, exited_at=$8, reentries_used=$9, last_gate_id=$10, external_ref=$11
 		WHERE id=$1
-	`, ticket.ID, ticket.ZoneID, ticket.HolderName, ticket.HolderEmail, ticket.SeatLabel, ticket.Status, ticket.CheckedInAt, ticket.LastGateID, ticket.ExternalRef)
+	`, ticket.ID, ticket.ZoneID, ticket.HolderName, ticket.HolderEmail, ticket.SeatLabel, ticket.Status, ticket.CheckedInAt, ticket.ExitedAt, ticket.ReentriesUsed, ticket.LastGateID, ticket.ExternalRef)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -447,8 +456,8 @@ func (s *Store) UpsertTicketByExternalRef(ctx context.Context, ticket domain.Tic
 		return domain.Ticket{}, fmt.Errorf("external ref required")
 	}
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO tickets (id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, last_gate_id, external_ref, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		INSERT INTO tickets (id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, exited_at, reentries_used, last_gate_id, external_ref, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		ON CONFLICT (event_id, external_ref) DO UPDATE SET
 			zone_id=EXCLUDED.zone_id,
 			holder_name=EXCLUDED.holder_name,
@@ -456,13 +465,15 @@ func (s *Store) UpsertTicketByExternalRef(ctx context.Context, ticket domain.Tic
 			seat_label=EXCLUDED.seat_label,
 			status=EXCLUDED.status,
 			checked_in_at=EXCLUDED.checked_in_at,
+			exited_at=EXCLUDED.exited_at,
+			reentries_used=EXCLUDED.reentries_used,
 			last_gate_id=EXCLUDED.last_gate_id
-		RETURNING id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, last_gate_id, external_ref, created_at
-	`, ticket.ID, ticket.EventID, ticket.ZoneID, ticket.HolderName, ticket.HolderEmail, ticket.SeatLabel, ticket.TOTPSecret, ticket.Status, ticket.CheckedInAt, ticket.LastGateID, ticket.ExternalRef, ticket.CreatedAt)
+		RETURNING id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, exited_at, reentries_used, last_gate_id, external_ref, created_at
+	`, ticket.ID, ticket.EventID, ticket.ZoneID, ticket.HolderName, ticket.HolderEmail, ticket.SeatLabel, ticket.TOTPSecret, ticket.Status, ticket.CheckedInAt, ticket.ExitedAt, ticket.ReentriesUsed, ticket.LastGateID, ticket.ExternalRef, ticket.CreatedAt)
 	return scanTicket(row)
 }
 
-const ticketSelect = `SELECT id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, last_gate_id, external_ref, created_at FROM tickets`
+const ticketSelect = `SELECT id, event_id, zone_id, holder_name, holder_email, seat_label, totp_secret, status, checked_in_at, exited_at, reentries_used, last_gate_id, external_ref, created_at FROM tickets`
 
 func collectTickets(rows pgx.Rows) ([]domain.Ticket, error) {
 	var out []domain.Ticket
@@ -478,7 +489,7 @@ func collectTickets(rows pgx.Rows) ([]domain.Ticket, error) {
 
 func scanTicket(row pgx.Row) (domain.Ticket, error) {
 	var t domain.Ticket
-	err := row.Scan(&t.ID, &t.EventID, &t.ZoneID, &t.HolderName, &t.HolderEmail, &t.SeatLabel, &t.TOTPSecret, &t.Status, &t.CheckedInAt, &t.LastGateID, &t.ExternalRef, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.EventID, &t.ZoneID, &t.HolderName, &t.HolderEmail, &t.SeatLabel, &t.TOTPSecret, &t.Status, &t.CheckedInAt, &t.ExitedAt, &t.ReentriesUsed, &t.LastGateID, &t.ExternalRef, &t.CreatedAt)
 	return t, mapErr(err)
 }
 
@@ -535,12 +546,6 @@ func (s *Store) CountInside(ctx context.Context, zoneID uuid.UUID) (int, error) 
 		FROM tickets t
 		WHERE t.zone_id = $1
 		  AND t.status = 'checked_in'
-		  AND COALESCE((
-			SELECT action FROM access_logs
-			WHERE ticket_id = t.id AND result = 'granted'
-			ORDER BY scanned_at DESC
-			LIMIT 1
-		  ), 'entry') = 'entry'
 	`, zoneID).Scan(&n)
 	return n, err
 }
@@ -577,8 +582,10 @@ func (s *Store) RejectionBreakdown(ctx context.Context, eventID uuid.UUID) (map[
 		string(domain.ResultRejectedWrongZone):    0,
 		string(domain.ResultRejectedRevoked):      0,
 		string(domain.ResultRejectedInvalidQR):    0,
-		string(domain.ResultRejectedCapacityFull): 0,
-		string(domain.ResultRejectedGatePaused):   0,
+		string(domain.ResultRejectedCapacityFull):      0,
+		string(domain.ResultRejectedGatePaused):        0,
+		string(domain.ResultRejectedReentryNotAllowed): 0,
+		string(domain.ResultRejectedReentryLimit):      0,
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT result, COUNT(*)

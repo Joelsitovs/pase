@@ -17,6 +17,7 @@ import {
   LiveMetrics,
   gateIsPaused,
   occupancyTone,
+  occupancyAlertLabel,
   REJECTION_LABEL,
   ZoneOccupancy,
 } from '../core/models';
@@ -142,6 +143,13 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
         </div>
       </section>
 
+      @if (thresholdZones().length > 0) {
+        <div class="occupancy-warn" [attr.data-tone]="thresholdTone()" role="status">
+          {{ thresholdTone() === 'red' ? 'Crítico ≥95 %' : 'Aviso 85 %' }} ·
+          {{ thresholdSummary() }}
+        </div>
+      }
+
       <div class="table-wrap">
         <table class="zone-table">
           <thead>
@@ -164,7 +172,13 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                 </td>
                 <td class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</td>
                 <td class="percent-badge">{{ zone.percent.toFixed(1) }}%</td>
-                <td>{{ toneLabel(zone) }}</td>
+                <td>
+                  @if (alertLabelFor(zone); as badge) {
+                    <span class="threshold-badge" [attr.data-tone]="tone(zone)">{{ badge }}</span>
+                  } @else {
+                    {{ toneLabel(zone) }}
+                  }
+                </td>
               </tr>
             }
           </tbody>
@@ -252,6 +266,13 @@ export class ControlPage implements OnDestroy {
 
   readonly openAlerts = computed(() => this.alerts().filter((alert) => alert.status === 'open'));
   readonly capacityAlerts = computed(() => (this.metrics()?.alerts ?? []).filter((alert) => alert.kind === 'capacity_high'));
+  readonly thresholdZones = computed(() => (this.metrics()?.zones ?? []).filter((zone) => zone.percent >= 85));
+  readonly thresholdTone = computed(() => (this.thresholdZones().some((zone) => zone.percent >= 95) ? 'red' : 'amber'));
+  readonly thresholdSummary = computed(() =>
+    this.thresholdZones()
+      .map((zone) => `${zone.name} ${zone.percent.toFixed(1)}%`)
+      .join(' · '),
+  );
 
   readonly kpis = computed(() => {
     const data = this.metrics();
@@ -306,6 +327,10 @@ export class ControlPage implements OnDestroy {
       return 'Atención';
     }
     return 'Normal';
+  }
+
+  alertLabelFor(zone: ZoneOccupancy): string | null {
+    return occupancyAlertLabel(zone.percent);
   }
 
   resultLabel(result: string): string {
