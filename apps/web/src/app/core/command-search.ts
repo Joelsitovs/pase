@@ -2,7 +2,7 @@ import Fuse from 'fuse.js';
 
 export interface CommandItem {
   id: string;
-  kind: 'evento' | 'zona' | 'puerta' | 'accion';
+  kind: 'evento' | 'zona' | 'puerta' | 'acción';
   title: string;
   subtitle: string;
   route?: string;

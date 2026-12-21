@@ -60,6 +60,16 @@ export interface Ticket {
   createdAt: string;
 }
 
+export interface TicketPass extends Ticket {
+  event: EventItem;
+  zone: Zone;
+}
+
+export interface GateSnapshot extends Gate {
+  zone: Zone;
+  occupancy: number;
+}
+
 export interface AccessLog {
   id: string;
   eventId: string;
@@ -74,9 +84,48 @@ export interface AccessLog {
 
 export interface QrToken {
   payload: string;
+  step: number;
   validUntil: string;
   stepSeconds: number;
+  serverTime: string;
 }
+
+export type AccessAction = 'entry' | 'exit';
+
+export interface ValidationResponse {
+  result: string;
+  action: AccessAction;
+  reason: string;
+  ticket?: Ticket;
+  log?: AccessLog;
+}
+
+export interface OfflineScanInput {
+  client_scan_id: string;
+  qr_payload: string;
+  action: AccessAction;
+  scanned_at: string;
+}
+
+export interface OfflineScanResult {
+  client_scan_id: string;
+  status: 'reconciled' | 'duplicate';
+  result: string;
+  action: AccessAction;
+  reason: string;
+  ticket?: Ticket;
+  log?: AccessLog;
+}
+
+export const ACCESS_RESULT_LABEL: Record<string, string> = {
+  granted: 'ACCESO PERMITIDO',
+  rejected_expired_qr: 'QR caducado',
+  rejected_already_used: 'Entrada ya usada',
+  rejected_wrong_zone: 'Zona incorrecta',
+  rejected_revoked: 'Entrada revocada',
+  rejected_capacity_full: 'Aforo completo',
+  rejected_invalid_qr: 'QR inválido',
+};
 
 export interface SearchCatalog {
   events: EventItem[];

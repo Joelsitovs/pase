@@ -1,6 +1,20 @@
 import { Injectable, inject } from '@angular/core';
 import { ApiClient } from './api';
-import { AccessLog, EventItem, Gate, QrToken, SearchCatalog, Ticket, Zone } from './models';
+import {
+  AccessAction,
+  AccessLog,
+  EventItem,
+  Gate,
+  GateSnapshot,
+  OfflineScanInput,
+  OfflineScanResult,
+  QrToken,
+  SearchCatalog,
+  Ticket,
+  TicketPass,
+  ValidationResponse,
+  Zone,
+} from './models';
 
 @Injectable({ providedIn: 'root' })
 export class CatalogService {
@@ -54,8 +68,42 @@ export class CatalogService {
     return this.api.post<Ticket>(`/api/v1/tickets/${id}/revoke`);
   }
 
-  qrToken(id: string): Promise<QrToken> {
-    return this.api.get<QrToken>(`/api/v1/tickets/${id}/qr-token`);
+  listMyTickets(): Promise<TicketPass[]> {
+    return this.api.get<TicketPass[]>('/api/v1/tickets/mine');
+  }
+
+  getTicket(id: string): Promise<Ticket> {
+    return this.api.get<Ticket>(`/api/v1/tickets/${id}`);
+  }
+
+  async qrToken(id: string): Promise<QrToken> {
+    const raw = await this.api.get<Record<string, unknown>>(`/api/v1/tickets/${id}/qr-token`);
+    return {
+      payload: String(raw['payload'] ?? ''),
+      step: Number(raw['step'] ?? 0),
+      validUntil: String(raw['validUntil'] ?? raw['valid_until'] ?? ''),
+      stepSeconds: Number(raw['stepSeconds'] ?? raw['step_seconds'] ?? 15),
+      serverTime: String(raw['serverTime'] ?? raw['server_time'] ?? ''),
+    };
+  }
+
+  listVisibleGates(): Promise<GateSnapshot[]> {
+    return this.api.get<GateSnapshot[]>('/api/v1/gates');
+  }
+
+  getGate(id: string): Promise<GateSnapshot> {
+    return this.api.get<GateSnapshot>(`/api/v1/gates/${id}`);
+  }
+
+  validateGate(gateId: string, payload: string, action?: AccessAction): Promise<ValidationResponse> {
+    return this.api.post<ValidationResponse>(`/api/v1/gates/${gateId}/validate`, {
+      payload,
+      ...(action ? { action } : {}),
+    });
+  }
+
+  syncOffline(gateId: string, scans: OfflineScanInput[]): Promise<{ results: OfflineScanResult[] }> {
+    return this.api.post<{ results: OfflineScanResult[] }>(`/api/v1/gates/${gateId}/sync-offline`, scans);
   }
 
   listLogs(eventId: string): Promise<AccessLog[]> {

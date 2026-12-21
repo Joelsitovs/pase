@@ -115,11 +115,24 @@ export class CommandPalette {
   }
 
   private async load(): Promise<void> {
+    const role = this.auth.user()?.role;
     const actions: CommandItem[] = [
-      { id: 'go-events', kind: 'accion', title: 'Ir a eventos', subtitle: 'Panel principal', route: '/eventos' },
-      { id: 'theme', kind: 'accion', title: 'Cambiar tema', subtitle: 'Claro / oscuro', action: 'theme' },
-      { id: 'logout', kind: 'accion', title: 'Cerrar sesión', subtitle: 'Salir de Pase', action: 'logout' },
+      { id: 'go-events', kind: 'acción', title: 'Ir a eventos', subtitle: 'Panel principal', route: '/eventos' },
+      { id: 'theme', kind: 'acción', title: 'Cambiar tema', subtitle: 'Claro / oscuro', action: 'theme' },
+      { id: 'logout', kind: 'acción', title: 'Cerrar sesión', subtitle: 'Salir de Pase', action: 'logout' },
     ];
+    if (role === 'asistente' || role === 'organizador') {
+      actions.unshift({ id: 'go-pass', kind: 'acción', title: 'Abrir mi pase', subtitle: 'QR rotativo de 15 segundos', route: '/pass' });
+    }
+    if (role === 'operario_puerta' || role === 'organizador') {
+      actions.unshift({
+        id: 'go-scanner',
+        kind: 'acción',
+        title: 'Abrir escáner de puerta',
+        subtitle: 'Validar entradas, salidas y cola sin conexión',
+        route: '/scanner',
+      });
+    }
     try {
       const data = await this.catalog.search();
       const events = data.events.map((e) => ({
@@ -141,7 +154,7 @@ export class CommandPalette {
         kind: 'puerta' as const,
         title: g.name,
         subtitle: g.code,
-        route: `/eventos/${g.eventId}`,
+        route: `/scanner/${g.id}`,
       }));
       this.items.set([...actions, ...events, ...zones, ...gates]);
     } catch {

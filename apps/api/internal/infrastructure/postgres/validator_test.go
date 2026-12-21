@@ -227,6 +227,98 @@ func TestReentryAllowsExitThenEntry(t *testing.T) {
 	}
 }
 
+func TestExplicitExitThenReentry(t *testing.T) {
+	fx := setupFixture(t, true, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	now := time.Now().UTC()
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+
+	entry, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Result != domain.ResultGranted || entry.Action != domain.ActionEntry {
+		t.Fatalf("entry: %+v", entry)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	again, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Result != domain.ResultRejectedAlreadyUsed {
+		t.Fatalf("second entry should be rejected, got %+v", again)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	exit, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exit.Result != domain.ResultGranted || exit.Action != domain.ActionExit {
+		t.Fatalf("exit: %+v", exit)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	reentry, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reentry.Result != domain.ResultGranted || reentry.Action != domain.ActionEntry {
+		t.Fatalf("reentry: %+v", reentry)
+	}
+}
+
+func TestSyncOfflineReconcilesAndPreventsDuplicates(t *testing.T) {
+	fx := setupFixture(t, true, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	now := time.Now().UTC()
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+
+	scan1 := "scan-1-" + uuid.NewString()
+	scan2 := "scan-2-" + uuid.NewString()
+	first, err := fx.validator.SyncOffline(context.Background(), fx.gate.ID, fx.operator.ID, []domain.OfflineScanInput{
+		{ClientScanID: scan1, QRPayload: payload, Action: domain.ActionEntry, ScannedAt: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 1 || first[0].Status != domain.OfflineReconciled || first[0].Result != domain.ResultGranted {
+		t.Fatalf("first sync: %+v", first)
+	}
+
+	dup, err := fx.validator.SyncOffline(context.Background(), fx.gate.ID, fx.operator.ID, []domain.OfflineScanInput{
+		{ClientScanID: scan1, QRPayload: payload, Action: domain.ActionEntry, ScannedAt: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dup) != 1 || dup[0].Status != domain.OfflineDuplicate || dup[0].Result != domain.ResultGranted {
+		t.Fatalf("duplicate sync: %+v", dup)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	second, err := fx.validator.SyncOffline(context.Background(), fx.gate.ID, fx.operator.ID, []domain.OfflineScanInput{
+		{ClientScanID: scan2, QRPayload: payload, Action: domain.ActionEntry, ScannedAt: time.Now().UTC()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second) != 1 || second[0].Result != domain.ResultRejectedAlreadyUsed {
+		t.Fatalf("second distinct scan should not double-grant: %+v", second)
+	}
+
+	var granted int
+	if err := fx.store.Pool().QueryRow(context.Background(), `
+		SELECT COUNT(*) FROM access_logs WHERE ticket_id=$1 AND result='granted' AND action='entry'
+	`, ticket.ID).Scan(&granted); err != nil {
+		t.Fatal(err)
+	}
+	if granted != 1 {
+		t.Fatalf("expected exactly one granted entry, got %d", granted)
+	}
+}
+
 func TestInvalidSignatureRejected(t *testing.T) {
 	fx := setupFixture(t, false, 50)
 	ticket := issue(t, fx, domain.TicketValid)
