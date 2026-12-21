@@ -218,3 +218,46 @@ const (
 func (a AccessAction) Valid() bool {
 	return a == ActionEntry || a == ActionExit
 }
+
+type WebhookDelivery struct {
+	ID             uuid.UUID
+	EventID        uuid.UUID
+	IdempotencyKey string
+	ProviderName   string
+	PayloadSHA256  string
+	TicketsSynced  int
+	Status         string
+	ReceivedAt     time.Time
+}
+
+type AuditRow struct {
+	ID           uuid.UUID
+	EventID      uuid.UUID
+	TicketID     *uuid.UUID
+	HolderName   string
+	HolderEmail  string
+	ZoneName     string
+	ZoneCode     string
+	GateID       uuid.UUID
+	GateName     string
+	GateCode     string
+	OperatorID   *uuid.UUID
+	OperatorName string
+	Action       AccessAction
+	Result       AccessResult
+	Reason       string
+	ScannedAt    time.Time
+}
+
+type AuditFilter struct {
+	Result AccessResult
+	GateID *uuid.UUID
+}
+
+type WebhookTicketInput struct {
+	ExternalRef string
+	HolderName  string
+	HolderEmail string
+	ZoneCode    string
+	SeatLabel   *string
+}

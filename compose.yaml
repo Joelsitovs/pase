@@ -24,7 +24,9 @@ services:
       COOKIE_SECURE: "false"
       WEB_ORIGIN: http://localhost:4200
       DEMO_MODE: "true"
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
       MIGRATIONS_DIR: /app/migrations
+      OPENAPI_PATH: /app/openapi.yaml
     ports:
       - "8080:8080"
     depends_on:

@@ -34,6 +34,10 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusBadRequest, errorBody{Error: "Datos no válidos"})
 	case errors.Is(err, domain.ErrGatePaused):
 		writeJSON(w, http.StatusConflict, errorBody{Error: "La puerta está en pausa"})
+	case errors.Is(err, domain.ErrInvalidSignature):
+		writeJSON(w, http.StatusUnauthorized, errorBody{Error: "Firma HMAC no válida"})
+	case errors.Is(err, domain.ErrWebhookDisabled):
+		writeJSON(w, http.StatusServiceUnavailable, errorBody{Error: "La integración de webhooks no está configurada"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, errorBody{Error: "Error interno"})
 	}
