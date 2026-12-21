@@ -370,10 +370,20 @@ input:focus, select:focus, textarea:focus {
   color: var(--ink-secondary);
 }
 
-.nav-groups { display: grid; gap: 0.85rem; overflow: auto; flex: 1; }
-.nav-group { display: grid; gap: 0.1rem; }
+.nav-groups {
+  display: grid;
+  gap: 1rem;
+  overflow: auto;
+  flex: 1;
+  align-content: start;
+}
+.nav-group {
+  display: grid;
+  gap: 0.25rem;
+  align-content: start;
+}
 .nav-label {
-  margin: 0 0.4rem 0.2rem;
+  margin: 0 0.4rem 0.375rem;
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1136,13 +1146,18 @@ brn-switch-thumb, [brnSwitchThumb] {
   .login-aside { min-height: 420px; }
   .login-panel { padding: 1.25rem; }
   .wallet-meta { grid-template-columns: 1fr 1fr; }
-  .shell { grid-template-columns: 1fr; }
+  .shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    align-content: start;
+  }
   .mobile-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.6rem 0.85rem;
+    height: 52px;
+    padding: 0 0.85rem;
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-canvas);
     position: sticky;
