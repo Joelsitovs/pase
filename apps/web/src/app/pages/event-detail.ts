@@ -32,9 +32,14 @@ import { OccupancyChart } from './occupancy-chart';
           <h1>{{ ev.name }}</h1>
           <p class="muted">{{ ev.venueName }} · {{ ev.startsAt | date: 'd MMM y, HH:mm' }}</p>
         </div>
-        @if (!auth.isAttendee()) {
-          <a class="ghost-btn" [routerLink]="['/events', ev.id, 'live']">Ver en directo</a>
-        }
+        <div class="row-actions">
+          @if (!auth.isAttendee()) {
+            <a class="ghost-btn" [routerLink]="['/events', ev.id, 'live']">Ver en directo</a>
+          }
+          @if (auth.isOrganizer()) {
+            <a class="ghost-btn" [routerLink]="['/events', ev.id, 'audit']">Auditoría</a>
+          }
+        </div>
       </section>
 
       @defer (on viewport) {

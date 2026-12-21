@@ -49,6 +49,14 @@ export const routes: Routes = [
         path: 'demo-live',
         loadComponent: () => import('./pages/demo-live').then((m) => m.DemoLivePage),
       },
+      {
+        path: 'audit',
+        loadComponent: () => import('./pages/audit').then((m) => m.AuditPage),
+      },
+      {
+        path: 'events/:id/audit',
+        loadComponent: () => import('./pages/audit').then((m) => m.AuditPage),
+      },
     ],
   },
   { path: '**', redirectTo: 'eventos' },

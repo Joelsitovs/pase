@@ -15,7 +15,7 @@ import { homeRouteFor } from '../core/home-route';
   template: `
     <main class="login-shell">
       <section class="login-panel">
-        <p class="eyebrow">Control de sala · Fase 3</p>
+        <p class="eyebrow">Control de sala · Fase 4</p>
         <h1>Pase</h1>
         <p class="lede">Accesos en directo con QR rotativo anti-clonado. Entra con una cuenta de demostración o con tu correo.</p>
 

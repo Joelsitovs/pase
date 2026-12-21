@@ -11,5 +11,13 @@
   "/readyz": {
     "target": "http://localhost:8080",
     "secure": false
+  },
+  "/docs": {
+    "target": "http://localhost:8080",
+    "secure": false
+  },
+  "/openapi.yaml": {
+    "target": "http://localhost:8080",
+    "secure": false
   }
 }

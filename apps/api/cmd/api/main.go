@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"os"
@@ -23,6 +25,11 @@ func main() {
 	cookieSecure := env("COOKIE_SECURE", "false") == "true"
 	webOrigin := env("WEB_ORIGIN", "http://localhost:4200")
 	demoMode := env("DEMO_MODE", "false") == "true"
+	webhookSecret := env("WEBHOOK_SIGNING_SECRET", "")
+	if webhookSecret == "" && demoMode {
+		webhookSecret = ephemeralDemoSecret()
+		log.Print("WEBHOOK_SIGNING_SECRET vacío: se ha generado un secreto efímero solo para DEMO_MODE")
+	}
 	skew := 1
 
 	ctx := context.Background()
@@ -53,7 +60,9 @@ func main() {
 	hub := realtime.NewHub()
 	live := application.NewLiveService(store, hub, clock)
 	demo := application.NewDemoService(demoMode, store, validator, live, qr, seed.Resetter{Store: store}, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode}, pool, auth, catalog, validator).WithLive(live, demo)
+	webhooks := application.NewWebhookService(store, clock, webhookSecret, demoMode)
+	audit := application.NewAuditService(store)
+	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit)
 
 	httpServer := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -77,4 +86,12 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func ephemeralDemoSecret() string {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		log.Fatal(err)
+	}
+	return hex.EncodeToString(buf)
 }

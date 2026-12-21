@@ -1,0 +1,57 @@
+{
+  "hosting": {
+    "site": "pase-web-demo",
+    "public": "apps/web/dist/web/browser",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "/api/**",
+        "run": {
+          "serviceId": "pase-api",
+          "region": "europe-southwest1"
+        }
+      },
+      {
+        "source": "/livez",
+        "run": {
+          "serviceId": "pase-api",
+          "region": "europe-southwest1"
+        }
+      },
+      {
+        "source": "/readyz",
+        "run": {
+          "serviceId": "pase-api",
+          "region": "europe-southwest1"
+        }
+      },
+      {
+        "source": "/docs",
+        "run": {
+          "serviceId": "pase-api",
+          "region": "europe-southwest1"
+        }
+      },
+      {
+        "source": "/openapi.yaml",
+        "run": {
+          "serviceId": "pase-api",
+          "region": "europe-southwest1"
+        }
+      },
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        ]
+      }
+    ]
+  }
+}

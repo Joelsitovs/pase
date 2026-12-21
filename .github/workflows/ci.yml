@@ -56,6 +56,69 @@ jobs:
       - run: npm test -- --watch=false
       - run: npm run build
 
+  e2e:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: pase
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: pase
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pase -d pase"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://pase@localhost:5432/pase?sslmode=disable
+      DEMO_MODE: "true"
+      COOKIE_SECURE: "false"
+      WEB_ORIGIN: http://localhost:4200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+          cache-dependency-path: apps/api/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Start API
+        working-directory: apps/api
+        run: |
+          go run ./cmd/seed
+          go run ./cmd/api &
+          for i in $(seq 1 30); do
+            if wget -qO- http://127.0.0.1:8080/readyz; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "API did not become ready"
+          exit 1
+      - name: Start Web
+        working-directory: apps/web
+        run: |
+          npm ci --legacy-peer-deps
+          npx playwright install --with-deps chromium
+          npm start -- --host 127.0.0.1 --port 4200 &
+          for i in $(seq 1 40); do
+            if wget -qO- http://127.0.0.1:4200 >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Web did not become ready"
+          exit 1
+      - name: Playwright
+        working-directory: apps/web
+        run: npx playwright test
+
   docker:
     runs-on: ubuntu-latest
     steps:
