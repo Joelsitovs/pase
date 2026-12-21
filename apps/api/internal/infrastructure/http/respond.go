@@ -159,3 +159,23 @@ func toAccessLogDTO(l domain.AccessLog) accessLogDTO {
 		Action: l.Action, Result: l.Result, Reason: l.Reason, ScannedAt: l.ScannedAt,
 	}
 }
+
+type ticketPassDTO struct {
+	ticketDTO
+	Event eventDTO `json:"event"`
+	Zone  zoneDTO  `json:"zone"`
+}
+
+func toTicketPassDTO(p domain.TicketPass) ticketPassDTO {
+	return ticketPassDTO{ticketDTO: toTicketDTO(p.Ticket), Event: toEventDTO(p.Event), Zone: toZoneDTO(p.Zone)}
+}
+
+type gateSnapshotDTO struct {
+	gateDTO
+	Zone      zoneDTO `json:"zone"`
+	Occupancy int     `json:"occupancy"`
+}
+
+func toGateSnapshotDTO(s domain.GateSnapshot) gateSnapshotDTO {
+	return gateSnapshotDTO{gateDTO: toGateDTO(s.Gate), Zone: toZoneDTO(s.Zone), Occupancy: s.Occupancy}
+}

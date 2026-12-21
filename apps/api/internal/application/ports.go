@@ -56,6 +56,7 @@ type TicketRepository interface {
 	GetByID(ctx context.Context, id uuid.UUID) (domain.Ticket, error)
 	ListByEvent(ctx context.Context, eventID uuid.UUID) ([]domain.Ticket, error)
 	ListByHolderEmail(ctx context.Context, email string) ([]domain.Ticket, error)
+	ListAll(ctx context.Context) ([]domain.Ticket, error)
 	UpsertByExternalRef(ctx context.Context, ticket domain.Ticket) (domain.Ticket, error)
 }
 
@@ -68,6 +69,8 @@ type AccessLogRepository interface {
 
 type AccessValidator interface {
 	Validate(ctx context.Context, gateID uuid.UUID, operatorID uuid.UUID, payload string, now time.Time) (domain.ValidationOutcome, error)
+	ValidateAction(ctx context.Context, gateID uuid.UUID, operatorID uuid.UUID, payload string, action domain.AccessAction, now time.Time) (domain.ValidationOutcome, error)
+	SyncOffline(ctx context.Context, gateID uuid.UUID, operatorID uuid.UUID, items []domain.OfflineScanInput) ([]domain.OfflineScanResult, error)
 }
 
 type Clock interface {

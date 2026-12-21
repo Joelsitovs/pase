@@ -378,6 +378,15 @@ func (s *Store) ListTicketsByHolderEmail(ctx context.Context, email string) ([]d
 	return collectTickets(rows)
 }
 
+func (s *Store) ListAllTickets(ctx context.Context) ([]domain.Ticket, error) {
+	rows, err := s.pool.Query(ctx, ticketSelect+` ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return collectTickets(rows)
+}
+
 func (s *Store) UpsertTicketByExternalRef(ctx context.Context, ticket domain.Ticket) (domain.Ticket, error) {
 	if ticket.ExternalRef == nil {
 		return domain.Ticket{}, fmt.Errorf("external ref required")

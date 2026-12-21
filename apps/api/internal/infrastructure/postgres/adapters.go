@@ -111,6 +111,9 @@ func (t Tickets) ListByEvent(ctx context.Context, eventID uuid.UUID) ([]domain.T
 func (t Tickets) ListByHolderEmail(ctx context.Context, email string) ([]domain.Ticket, error) {
 	return t.Store.ListTicketsByHolderEmail(ctx, email)
 }
+func (t Tickets) ListAll(ctx context.Context) ([]domain.Ticket, error) {
+	return t.Store.ListAllTickets(ctx)
+}
 func (t Tickets) UpsertByExternalRef(ctx context.Context, ticket domain.Ticket) (domain.Ticket, error) {
 	return t.Store.UpsertTicketByExternalRef(ctx, ticket)
 }

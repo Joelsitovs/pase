@@ -64,10 +64,14 @@ func (s *Server) Handler() http.Handler {
 
 			r.Get("/events/{eventID}/gates", s.listGates)
 			r.Post("/events/{eventID}/gates", s.createGate)
+			r.Get("/gates", s.listVisibleGates)
+			r.Get("/gates/{gateID}", s.getGate)
 			r.Patch("/gates/{gateID}", s.updateGate)
 			r.Delete("/gates/{gateID}", s.deleteGate)
 			r.Post("/gates/{gateID}/validate", s.validateGate)
+			r.Post("/gates/{gateID}/sync-offline", s.syncOffline)
 
+			r.Get("/tickets/mine", s.listMyTickets)
 			r.Get("/events/{eventID}/tickets", s.listTickets)
 			r.Post("/events/{eventID}/tickets", s.issueTicket)
 			r.Get("/tickets/{ticketID}", s.getTicket)
@@ -455,13 +459,14 @@ func (s *Server) validateGate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Payload string `json:"payload"`
+		Payload string              `json:"payload"`
+		Action  domain.AccessAction `json:"action"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeError(w, err)
 		return
 	}
-	outcome, err := s.validate.Validate(r.Context(), id, actor.ID, body.Payload, time.Now().UTC())
+	outcome, err := s.validate.ValidateAction(r.Context(), id, actor.ID, body.Payload, body.Action, time.Now().UTC())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -476,6 +481,101 @@ func (s *Server) validateGate(w http.ResponseWriter, r *http.Request) {
 		resp["ticket"] = toTicketDTO(*outcome.Ticket)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) syncOffline(w http.ResponseWriter, r *http.Request) {
+	actor := userFrom(r)
+	if actor.Role != domain.RoleOrganizer && actor.Role != domain.RoleGateOperator {
+		writeError(w, domain.ErrForbidden)
+		return
+	}
+	id, err := parseUUIDParam(chi.URLParam(r, "gateID"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var raw []struct {
+		ClientScanID string              `json:"client_scan_id"`
+		QRPayload    string              `json:"qr_payload"`
+		Action       domain.AccessAction `json:"action"`
+		ScannedAt    time.Time           `json:"scanned_at"`
+	}
+	if err := decodeJSON(r, &raw); err != nil {
+		writeError(w, err)
+		return
+	}
+	items := make([]domain.OfflineScanInput, 0, len(raw))
+	for _, item := range raw {
+		items = append(items, domain.OfflineScanInput{
+			ClientScanID: item.ClientScanID,
+			QRPayload:    item.QRPayload,
+			Action:       item.Action,
+			ScannedAt:    item.ScannedAt,
+		})
+	}
+	results, err := s.validate.SyncOffline(r.Context(), id, actor.ID, items)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(results))
+	for _, item := range results {
+		row := map[string]any{
+			"client_scan_id": item.ClientScanID,
+			"status":         item.Status,
+			"result":         item.Result,
+			"action":         item.Action,
+			"reason":         item.Reason,
+		}
+		if item.Ticket != nil {
+			row["ticket"] = toTicketDTO(*item.Ticket)
+		}
+		if item.Log != nil {
+			row["log"] = toAccessLogDTO(*item.Log)
+		}
+		out = append(out, row)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": out})
+}
+
+func (s *Server) listVisibleGates(w http.ResponseWriter, r *http.Request) {
+	snaps, err := s.catalog.ListVisibleGates(r.Context(), userFrom(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	out := make([]gateSnapshotDTO, 0, len(snaps))
+	for _, snap := range snaps {
+		out = append(out, toGateSnapshotDTO(snap))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) getGate(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUIDParam(chi.URLParam(r, "gateID"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	snap, err := s.catalog.GetGateSnapshot(r.Context(), userFrom(r), id)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toGateSnapshotDTO(snap))
+}
+
+func (s *Server) listMyTickets(w http.ResponseWriter, r *http.Request) {
+	passes, err := s.catalog.ListMyTickets(r.Context(), userFrom(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	out := make([]ticketPassDTO, 0, len(passes))
+	for _, pass := range passes {
+		out = append(out, toTicketPassDTO(pass))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) listTickets(w http.ResponseWriter, r *http.Request) {
@@ -564,10 +664,13 @@ func (s *Server) qrToken(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"payload":      token.Payload,
+		"step":         token.Step,
 		"validUntil":   token.ValidUntil,
 		"valid_until":  token.ValidUntil,
 		"stepSeconds":  token.StepSeconds,
 		"step_seconds": token.StepSeconds,
+		"serverTime":   token.ServerTime,
+		"server_time":  token.ServerTime,
 	})
 }
 
