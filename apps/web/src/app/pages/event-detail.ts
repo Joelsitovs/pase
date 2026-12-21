@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { BrnButton } from '@spartan-ng/brain/button';
@@ -14,7 +14,6 @@ import {
   EVENT_STATUS_LABEL,
   EventItem,
   Gate,
-  QrToken,
   TICKET_STATUS_LABEL,
   Ticket,
   Zone,
@@ -158,7 +157,7 @@ import { OccupancyChart } from './occupancy-chart';
                   <td><span class="status" [attr.data-status]="ticket.status">{{ ticketLabel(ticket) }}</span></td>
                   <td class="row-actions">
                     @if (ticket.status !== 'revoked' && (auth.isOrganizer() || auth.isAttendee())) {
-                      <button type="button" class="ghost-btn" (click)="showQr(ticket)">QR</button>
+                      <a class="ghost-btn" [routerLink]="['/pass', ticket.id]">QR</a>
                     }
                     @if (auth.isOrganizer() && ticket.status !== 'revoked') {
                       <button type="button" class="ghost-btn danger" (click)="revoke(ticket)">Revocar</button>
@@ -170,14 +169,6 @@ import { OccupancyChart } from './occupancy-chart';
           </table>
         </div>
       </section>
-
-      @if (qr(); as token) {
-        <section class="card qr-card">
-          <h2>Pase rotativo</h2>
-          <p class="muted">Caduca en {{ token.stepSeconds }} s · válido hasta {{ token.validUntil | date: 'HH:mm:ss' }}</p>
-          <code>{{ token.payload }}</code>
-        </section>
-      }
 
       @if (!auth.isAttendee()) {
         <section class="card">
@@ -200,7 +191,7 @@ import { OccupancyChart } from './occupancy-chart';
     }
   `,
 })
-export class EventDetailPage implements OnInit, OnDestroy {
+export class EventDetailPage implements OnInit {
   readonly auth = inject(AuthService);
   private readonly catalog = inject(CatalogService);
   private readonly route = inject(ActivatedRoute);
@@ -210,10 +201,6 @@ export class EventDetailPage implements OnInit, OnDestroy {
   readonly gates = signal<Gate[]>([]);
   readonly tickets = signal<Ticket[]>([]);
   readonly logs = signal<AccessLog[]>([]);
-  readonly qr = signal<QrToken | null>(null);
-  private qrTimer: number | null = null;
-  private activeTicket: Ticket | null = null;
-
   zoneForm = { name: '', code: '', capacity: 100, colorHex: '#22D3EE', allowReentry: false };
   gateForm = { name: '', code: '', zoneId: '' };
   ticketForm = { holderName: '', holderEmail: '', seatLabel: '', zoneId: '' };
@@ -224,10 +211,6 @@ export class EventDetailPage implements OnInit, OnDestroy {
       return;
     }
     await this.reload(id);
-  }
-
-  ngOnDestroy(): void {
-    this.stopQr();
   }
 
   statusLabel(event: EventItem): string {
@@ -340,32 +323,6 @@ export class EventDetailPage implements OnInit, OnDestroy {
       await this.reload();
     } catch (err) {
       toast.error(apiErrorMessage(err));
-    }
-  }
-
-  async showQr(ticket: Ticket): Promise<void> {
-    this.activeTicket = ticket;
-    await this.refreshQr();
-    this.stopQr();
-    this.qrTimer = window.setInterval(() => void this.refreshQr(), 5000);
-  }
-
-  private async refreshQr(): Promise<void> {
-    if (!this.activeTicket) {
-      return;
-    }
-    try {
-      this.qr.set(await this.catalog.qrToken(this.activeTicket.id));
-    } catch (err) {
-      toast.error(apiErrorMessage(err));
-      this.stopQr();
-    }
-  }
-
-  private stopQr(): void {
-    if (this.qrTimer !== null) {
-      window.clearInterval(this.qrTimer);
-      this.qrTimer = null;
     }
   }
 }
