@@ -42,7 +42,7 @@ interface GateResult {
     </section>
 
     <div class="demo-live-grid">
-      <section class="card demo-pane">
+      <section class="demo-pane">
         <p class="eyebrow">Pase móvil del asistente</p>
         @if (pass(); as ticket) {
           <article class="wallet-pass">
@@ -91,7 +91,7 @@ interface GateResult {
         </div>
       </section>
 
-      <section class="card demo-pane">
+      <section class="demo-pane">
         <p class="eyebrow">Torno de puerta + aforo en vivo</p>
         <h2>{{ gate()?.name || 'Puerta Pista A' }}</h2>
         <p class="muted">{{ gate()?.zone?.name }} · validación atómica en Go y PostgreSQL</p>
@@ -424,7 +424,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
         type: 'svg',
         margin: 1,
         width: 240,
-        color: { dark: '#18181B', light: '#FFFFFF' },
+        color: { dark: '#09090B', light: '#FFFFFF' },
         errorCorrectionLevel: 'M',
       });
       this.qrSvg.set(this.sanitizer.bypassSecurityTrustHtml(svg));

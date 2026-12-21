@@ -1,9 +1,10 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
+import { EventChromeService } from '../core/event-chrome.service';
 import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
 import {
   ACCESS_RESULT_LABEL,
@@ -60,23 +61,33 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
         </article>
       </div>
 
-      <div class="zone-cards">
-        @for (zone of data.zones; track zone.zone_id) {
-          <article class="zone-card" [attr.data-tone]="tone(zone)">
-            <header>
-              <span>
-                <span class="swatch" [style.background]="zone.color_hex"></span>
-                <strong>{{ zone.name }}</strong>
-              </span>
-              <span class="percent-badge">{{ zone.percent.toFixed(1) }}%</span>
-            </header>
-            <p class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</p>
-            <div class="meter">
-              <span [style.width.%]="Math.min(zone.percent, 100)"></span>
-            </div>
-            <small>{{ toneLabel(zone) }}</small>
-          </article>
-        }
+      <div class="table-wrap">
+        <table class="zone-table">
+          <thead>
+            <tr>
+              <th>Zona</th>
+              <th>Ocupación</th>
+              <th>Aforo</th>
+              <th>%</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (zone of data.zones; track zone.zone_id) {
+              <tr [attr.data-tone]="tone(zone)">
+                <td><strong>{{ zone.name }}</strong></td>
+                <td class="zone-row-meter">
+                  <div class="meter">
+                    <span [style.width.%]="Math.min(zone.percent, 100)"></span>
+                  </div>
+                </td>
+                <td class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</td>
+                <td class="percent-badge">{{ zone.percent.toFixed(1) }}%</td>
+                <td>{{ toneLabel(zone) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
       </div>
 
       <app-live-charts [metrics]="data" />
@@ -140,9 +151,10 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
     }
   `,
 })
-export class ControlPage implements OnInit, OnDestroy {
+export class ControlPage implements OnDestroy {
   private readonly catalog = inject(CatalogService);
   private readonly route = inject(ActivatedRoute);
+  private readonly chrome = inject(EventChromeService);
 
   readonly event = signal<EventItem | null>(null);
   readonly metrics = signal<LiveMetrics | null>(null);
@@ -211,7 +223,14 @@ export class ControlPage implements OnInit, OnDestroy {
     return ACCESS_RESULT_LABEL[result] ?? REJECTION_LABEL[result] ?? result;
   }
 
-  async ngOnInit(): Promise<void> {
+  private routeSub = this.route.paramMap.subscribe(() => void this.bootstrap());
+
+  ngOnDestroy(): void {
+    this.routeSub.unsubscribe();
+    this.teardownStream();
+  }
+
+  private async bootstrap(): Promise<void> {
     try {
       const events = await this.catalog.listEvents();
       const wanted = this.route.snapshot.paramMap.get('id');
@@ -221,9 +240,11 @@ export class ControlPage implements OnInit, OnDestroy {
         events[0] ??
         null;
       this.event.set(current);
+      this.chrome.setContext('Sala de control', events, current?.id ?? '', true);
       if (!current) {
         return;
       }
+      this.teardownStream();
       await this.reloadMetrics(current.id);
       this.stream = connectLiveStream(
         current.id,
@@ -236,10 +257,12 @@ export class ControlPage implements OnInit, OnDestroy {
     }
   }
 
-  ngOnDestroy(): void {
+  private teardownStream(): void {
     this.stream?.close();
+    this.stream = null;
     if (this.refreshTimer !== null) {
       window.clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
     }
   }
 

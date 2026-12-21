@@ -19,27 +19,29 @@ export class OccupancyChart {
     const zones = this.zones();
     const tickets = this.tickets();
     const dark = this.theme.theme() === 'dark';
-    const text = dark ? '#d6d3cd' : '#3f3f46';
-    const split = dark ? '#292825' : '#eae7e0';
-    const inside = dark ? '#ea580c' : '#c2410c';
-    const capacity = dark ? '#292825' : '#e7e5e4';
+    const text = dark ? '#a1a1aa' : '#52525b';
+    const split = dark ? '#18181b' : '#f4f4f5';
+    const inside = dark ? '#fafafa' : '#09090b';
+    const capacity = dark ? '#27272a' : '#e4e4e7';
     return {
       backgroundColor: 'transparent',
       tooltip: {
         trigger: 'axis',
-        backgroundColor: dark ? '#191918' : '#ffffff',
-        borderColor: dark ? '#292825' : '#e6e3dc',
-        textStyle: { color: text },
+        backgroundColor: dark ? '#fafafa' : '#09090b',
+        borderWidth: 0,
+        textStyle: { color: dark ? '#09090b' : '#fafafa', fontFamily: 'Geist' },
       },
-      grid: { left: 36, right: 12, top: 24, bottom: 28 },
+      grid: { left: 36, right: 12, top: 16, bottom: 28 },
       xAxis: {
         type: 'category',
         data: zones.map((z) => z.name),
-        axisLabel: { color: text },
+        axisLabel: { color: text, fontFamily: 'Geist' },
+        axisLine: { show: false },
+        axisTick: { show: false },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: text },
+        axisLabel: { color: text, fontFamily: 'Geist Mono' },
         splitLine: { lineStyle: { color: split, type: 'dashed' } },
       },
       series: [

@@ -1,6 +1,5 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { Activity, Database, LucideIconProvider, LUCIDE_ICONS, Timer } from 'lucide-angular';
 
 import { LoginPage } from './login';
 
@@ -8,14 +7,7 @@ describe('LoginPage', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [LoginPage],
-      providers: [
-        provideRouter([]),
-        {
-          provide: LUCIDE_ICONS,
-          multi: true,
-          useValue: new LucideIconProvider({ Activity, Database, Timer }),
-        },
-      ],
+      providers: [provideRouter([])],
     }).compileComponents();
   });
 

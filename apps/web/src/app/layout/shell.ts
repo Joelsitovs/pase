@@ -1,8 +1,12 @@
-import { Component, inject, signal } from '@angular/core';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { LucideAngularModule } from 'lucide-angular';
 import { NgxSonnerToaster } from 'ngx-sonner';
+import { filter } from 'rxjs';
 import { AuthService } from '../core/auth.service';
+import { CatalogService } from '../core/catalog.service';
+import { EventChromeService } from '../core/event-chrome.service';
 import { homeRouteFor } from '../core/home-route';
 import { ROLE_LABEL } from '../core/models';
 import { ThemeService } from '../core/theme.service';
@@ -10,7 +14,7 @@ import { CommandPalette } from './command-palette';
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, LucideAngularModule, NgxSonnerToaster, CommandPalette],
+  imports: [FormsModule, RouterOutlet, RouterLink, RouterLinkActive, LucideAngularModule, NgxSonnerToaster, CommandPalette],
   template: `
     <div class="shell" [class.nav-open]="navOpen()">
       <header class="mobile-bar">
@@ -19,8 +23,10 @@ import { CommandPalette } from './command-palette';
         </button>
         <a [routerLink]="homeLink()" class="brand">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
-              <path d="M6 4.5h12A2.5 2.5 0 0 1 20.5 7v2.2a2.3 2.3 0 0 0 0 4.6V17A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17v-3.2a2.3 2.3 0 0 0 0-4.6V7A2.5 2.5 0 0 1 6 4.5Z" fill="currentColor"/>
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="none">
+              <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="1.4" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M6.4 3.2v11.6" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="4.3" cy="9" r="0.7" fill="currentColor"/>
             </svg>
           </span>
           <strong>Pase</strong>
@@ -37,19 +43,18 @@ import { CommandPalette } from './command-palette';
       <aside class="sidebar">
         <a [routerLink]="homeLink()" class="brand" (click)="navOpen.set(false)">
           <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
-              <path d="M6 4.5h12A2.5 2.5 0 0 1 20.5 7v2.2a2.3 2.3 0 0 0 0 4.6V17A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17v-3.2a2.3 2.3 0 0 0 0-4.6V7A2.5 2.5 0 0 1 6 4.5Z" fill="currentColor"/>
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="none">
+              <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="1.4" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M6.4 3.2v11.6" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="4.3" cy="9" r="0.7" fill="currentColor"/>
             </svg>
           </span>
-          <span>
-            <strong>Pase</strong>
-            <small>Control de accesos</small>
-          </span>
+          <strong>Pase</strong>
         </a>
 
         <button type="button" class="search-trigger" (click)="palette.toggle()">
           <lucide-icon name="Search" [size]="16" [strokeWidth]="1.75"></lucide-icon>
-          <span>Buscar en Pase</span>
+          <span>Buscar</span>
           <kbd>⌘K</kbd>
         </button>
 
@@ -122,6 +127,23 @@ import { CommandPalette } from './command-palette';
       </aside>
 
       <div class="shell-body">
+        <header class="topbar">
+          <nav class="crumb" aria-label="Migas de pan">
+            <span>Pase</span>
+            <span>/</span>
+            <strong>{{ chrome.section() }}</strong>
+          </nav>
+          @if (chrome.live()) {
+            <span class="live-badge pulse" data-status="live">En directo</span>
+          }
+          @if (chrome.events().length > 0) {
+            <select class="topbar-event" [ngModel]="chrome.selectedId()" (ngModelChange)="changeEvent($event)" aria-label="Seleccionar evento">
+              @for (item of chrome.events(); track item.id) {
+                <option [value]="item.id">{{ item.name }}</option>
+              }
+            </select>
+          }
+        </header>
         <main class="shell-main">
           <router-outlet />
         </main>
@@ -131,11 +153,21 @@ import { CommandPalette } from './command-palette';
     <ngx-sonner-toaster position="top-right" richColors />
   `,
 })
-export class Shell {
+export class Shell implements OnInit {
   readonly auth = inject(AuthService);
   readonly theme = inject(ThemeService);
+  readonly chrome = inject(EventChromeService);
   readonly navOpen = signal(false);
   private readonly router = inject(Router);
+  private readonly catalog = inject(CatalogService);
+
+  ngOnInit(): void {
+    this.syncSection(this.router.url);
+    this.router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe((event) => {
+      this.syncSection(event.urlAfterRedirects);
+    });
+    void this.loadEvents();
+  }
 
   roleLabel(): string {
     const role = this.auth.user()?.role;
@@ -146,8 +178,65 @@ export class Shell {
     return homeRouteFor(this.auth.user()?.role);
   }
 
+  async changeEvent(id: string): Promise<void> {
+    this.chrome.select(id);
+    const url = this.router.url;
+    if (url.includes('/audit')) {
+      await this.router.navigate(['/events', id, 'audit']);
+      return;
+    }
+    if (url.startsWith('/control') || url.includes('/live')) {
+      await this.router.navigate(['/events', id, 'live']);
+      return;
+    }
+    if (url.startsWith('/eventos/')) {
+      await this.router.navigate(['/eventos', id]);
+    }
+  }
+
   async logout(): Promise<void> {
+    this.chrome.clear();
     await this.auth.logout();
     await this.router.navigateByUrl('/login');
+  }
+
+  private async loadEvents(): Promise<void> {
+    try {
+      const events = await this.catalog.listEvents();
+      if (this.chrome.events().length === 0) {
+        const live = events.find((item) => item.status === 'live') ?? events[0];
+        this.chrome.setContext(this.chrome.section(), events, live?.id ?? '', live?.status === 'live');
+      }
+    } catch {
+      // El selector superior es auxiliar; cada vista sigue cargando su propio catálogo.
+    }
+  }
+
+  private syncSection(url: string): void {
+    if (url.startsWith('/control') || url.includes('/live')) {
+      this.chrome.setSection('Sala de control', true);
+      return;
+    }
+    if (url.startsWith('/demo-live')) {
+      this.chrome.setSection('Modo Evento en Directo', true);
+      return;
+    }
+    if (url.includes('/audit')) {
+      this.chrome.setSection('Auditoría', false);
+      return;
+    }
+    if (url.startsWith('/pass')) {
+      this.chrome.setSection('Mi pase', false);
+      return;
+    }
+    if (url.startsWith('/scanner')) {
+      this.chrome.setSection('Escáner de puerta', false);
+      return;
+    }
+    if (url.startsWith('/eventos/')) {
+      this.chrome.setSection('Ficha del evento', false);
+      return;
+    }
+    this.chrome.setSection('Eventos', false);
   }
 }

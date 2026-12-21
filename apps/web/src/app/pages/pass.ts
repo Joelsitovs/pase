@@ -241,7 +241,7 @@ export class PassPage implements OnInit, OnDestroy {
   }
 
   private async renderQr(payload: string): Promise<void> {
-    const dark = '#18181B';
+    const dark = '#09090B';
     const light = '#FFFFFF';
     const svg = await QRCode.toString(payload, {
       type: 'svg',

@@ -13,7 +13,7 @@ const scalarDocsHTML = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Pase · Documentación de la API</title>
     <style>
-      html, body { margin: 0; background: #F8F7F4; color: #18181B; }
+      html, body { margin: 0; background: #FFFFFF; color: #09090B; }
     </style>
   </head>
   <body>

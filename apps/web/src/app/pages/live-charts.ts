@@ -32,26 +32,26 @@ export class LiveCharts {
   private palette() {
     const dark = this.theme.theme() === 'dark';
     return {
-      text: dark ? '#d6d3cd' : '#3f3f46',
-      split: dark ? '#292825' : '#eae7e0',
-      granted: dark ? '#10b981' : '#047857',
-      rejected: dark ? '#fb7185' : '#be123c',
-      inside: dark ? '#ea580c' : '#c2410c',
-      capacity: dark ? '#292825' : '#e7e5e4',
-      tooltipBg: dark ? '#191918' : '#ffffff',
-      tooltipBorder: dark ? '#292825' : '#e6e3dc',
+      text: dark ? '#a1a1aa' : '#52525b',
+      axis: dark ? '#71717a' : '#71717a',
+      split: dark ? '#18181b' : '#f4f4f5',
+      granted: dark ? '#fafafa' : '#09090b',
+      rejected: '#dc2626',
+      inside: dark ? '#fafafa' : '#09090b',
+      capacity: dark ? '#27272a' : '#e4e4e7',
+      tooltipBg: dark ? '#fafafa' : '#09090b',
+      tooltipText: dark ? '#09090b' : '#fafafa',
       donut: dark
-        ? ['#ea580c', '#f59e0b', '#c4c1b8', '#fb7185', '#9a968c']
-        : ['#c2410c', '#d97706', '#52525b', '#be123c', '#78716c'],
+        ? ['#fafafa', '#a1a1aa', '#71717a', '#ef4444', '#f59e0b']
+        : ['#09090b', '#52525b', '#a1a1aa', '#dc2626', '#d97706'],
     };
   }
 
   private tooltip(colors: ReturnType<LiveCharts['palette']>) {
     return {
       backgroundColor: colors.tooltipBg,
-      borderColor: colors.tooltipBorder,
-      borderWidth: 1,
-      textStyle: { color: colors.text, fontFamily: 'Inter, sans-serif' },
+      borderWidth: 0,
+      textStyle: { color: colors.tooltipText, fontFamily: 'Geist, sans-serif', fontSize: 12 },
     };
   }
 
@@ -62,20 +62,23 @@ export class LiveCharts {
     return {
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', ...this.tooltip(colors) },
-      legend: { data: ['Concedidos', 'Rechazos'], top: 0, textStyle: { color: colors.text } },
-      grid: { left: 40, right: 16, top: 42, bottom: 58 },
-      dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6 }],
+      legend: { data: ['Concedidos', 'Rechazos'], top: 0, textStyle: { color: colors.text, fontFamily: 'Geist' } },
+      grid: { left: 36, right: 12, top: 36, bottom: 28 },
       xAxis: {
         type: 'category',
         data: timeline.map((item) =>
           new Date(item.bucket).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
         ),
-        axisLabel: { color: colors.text },
-        axisLine: { lineStyle: { color: colors.split } },
+        axisLabel: { color: colors.axis, fontFamily: 'Geist Mono', fontSize: 11 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
       },
       yAxis: {
         type: 'value',
-        axisLabel: { color: colors.text },
+        axisLabel: { color: colors.axis, fontFamily: 'Geist Mono', fontSize: 11 },
+        axisLine: { show: false },
+        axisTick: { show: false },
         splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
       },
       series: [
@@ -83,19 +86,27 @@ export class LiveCharts {
           type: 'line',
           name: 'Concedidos',
           smooth: true,
-          areaStyle: { opacity: 0.16, color: colors.granted },
+          showSymbol: false,
+          symbol: 'circle',
+          symbolSize: 6,
+          areaStyle: { opacity: 0.06, color: colors.granted },
           data: timeline.map((item) => item.granted),
           itemStyle: { color: colors.granted },
-          lineStyle: { width: 2 },
+          lineStyle: { width: 1.5, color: colors.granted },
+          emphasis: { scale: false },
         },
         {
           type: 'line',
           name: 'Rechazos',
           smooth: true,
-          areaStyle: { opacity: 0.1, color: colors.rejected },
+          showSymbol: false,
+          symbol: 'circle',
+          symbolSize: 6,
+          areaStyle: { opacity: 0.06, color: colors.rejected },
           data: timeline.map((item) => item.rejected),
           itemStyle: { color: colors.rejected },
-          lineStyle: { width: 2 },
+          lineStyle: { width: 1.5, color: colors.rejected },
+          emphasis: { scale: false },
         },
       ],
     };
@@ -107,29 +118,31 @@ export class LiveCharts {
     return {
       backgroundColor: 'transparent',
       tooltip: { trigger: 'axis', ...this.tooltip(colors) },
-      legend: { data: ['Ocupación', 'Libre'], top: 0, textStyle: { color: colors.text } },
-      grid: { left: 110, right: 28, top: 42, bottom: 24 },
+      legend: { show: false },
+      grid: { left: 100, right: 16, top: 12, bottom: 24 },
       xAxis: {
         type: 'value',
         max: 100,
-        axisLabel: { color: colors.text, formatter: '{value}%' },
+        axisLabel: { color: colors.axis, formatter: '{value}%', fontFamily: 'Geist Mono', fontSize: 11 },
+        axisLine: { show: false },
         splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
       },
-      yAxis: { type: 'category', data: zones.map((z) => z.name), axisLabel: { color: colors.text } },
+      yAxis: {
+        type: 'category',
+        data: zones.map((z) => z.name),
+        axisLabel: { color: colors.text, fontFamily: 'Geist', fontSize: 12 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+      },
       series: [
         {
           type: 'bar',
           name: 'Ocupación',
-          stack: 'occ',
           data: zones.map((z) => Number(z.percent.toFixed(1))),
-          itemStyle: { color: colors.inside, borderRadius: [0, 0, 0, 0] },
-        },
-        {
-          type: 'bar',
-          name: 'Libre',
-          stack: 'occ',
-          data: zones.map((z) => Number(Math.max(100 - z.percent, 0).toFixed(1))),
-          itemStyle: { color: colors.capacity },
+          barWidth: 8,
+          showBackground: true,
+          backgroundStyle: { color: colors.capacity },
+          itemStyle: { color: colors.inside },
         },
       ],
     };
@@ -153,9 +166,10 @@ export class LiveCharts {
       series: [
         {
           type: 'pie',
-          radius: ['48%', '72%'],
+          radius: ['52%', '72%'],
           data: keys.map((key) => ({ name: REJECTION_LABEL[key] ?? key, value: rejections[key] ?? 0 })),
-          label: { color: colors.text },
+          label: { color: colors.text, fontFamily: 'Geist', fontSize: 12 },
+          itemStyle: { borderColor: 'transparent', borderWidth: 0 },
         },
       ],
     };

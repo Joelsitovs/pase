@@ -1,9 +1,8 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { BrnButton } from '@spartan-ng/brain/button';
 import { BrnInput } from '@spartan-ng/brain/input';
-import { LucideAngularModule } from 'lucide-angular';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { AuthService } from '../core/auth.service';
@@ -11,35 +10,23 @@ import { homeRouteFor } from '../core/home-route';
 
 @Component({
   selector: 'app-login',
-  imports: [FormsModule, BrnButton, BrnInput, LucideAngularModule],
+  imports: [FormsModule, BrnButton, BrnInput],
   template: `
     <main class="login-shell">
       <section class="login-panel">
-        <div class="login-card">
-          <div class="login-brand">
-            <span class="brand-mark" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
-                <path d="M6 4.5h12A2.5 2.5 0 0 1 20.5 7v2.2a2.3 2.3 0 0 0 0 4.6V17A2.5 2.5 0 0 1 18 19.5H6A2.5 2.5 0 0 1 3.5 17v-3.2a2.3 2.3 0 0 0 0-4.6V7A2.5 2.5 0 0 1 6 4.5Z" fill="currentColor"/>
-              </svg>
-            </span>
-            <span>
-              <strong>Pase</strong>
-              <small>Control de accesos</small>
-            </span>
-          </div>
-          <p class="eyebrow">Acceso operativo</p>
-          <h1>Entra a la sala</h1>
-          <p class="lede">Accesos en directo con QR rotativo anti-clonado. Usa una cuenta de demostración o tu correo.</p>
-
-          <div class="demo-grid">
-            @for (account of demoAccounts; track account.email) {
-              <button class="demo-card" type="button" (click)="loginDemo(account.email)">
-                <span>{{ account.role }}</span>
-                <strong>{{ account.name }}</strong>
-                <small>{{ account.email }}</small>
-              </button>
-            }
-          </div>
+        <div class="login-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 18 18" width="18" height="18" fill="none">
+              <rect x="2.2" y="3.2" width="13.6" height="11.6" rx="1.4" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M6.4 3.2v11.6" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="4.3" cy="9" r="0.7" fill="currentColor"/>
+            </svg>
+          </span>
+          <strong>Pase</strong>
+        </div>
+        <div class="login-form-wrap">
+          <h1>Iniciar sesión</h1>
+          <p class="lede">Entra con tu correo o usa una cuenta de demostración.</p>
 
           <form class="login-form" (ngSubmit)="submit()">
             <label>
@@ -51,55 +38,65 @@ import { homeRouteFor } from '../core/home-route';
               <input brnInput name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required />
             </label>
             <button brnButton class="primary-btn" type="submit" [disabled]="busy()">
-              {{ busy() ? 'Entrando…' : 'Entrar a la sala' }}
+              {{ busy() ? 'Entrando…' : 'Entrar' }}
             </button>
           </form>
+
+          <div class="demo-pills">
+            @for (account of demoAccounts; track account.email) {
+              <button class="demo-pill" type="button" (click)="loginDemo(account.email)">
+                {{ account.role }}
+                <small>{{ account.name }}</small>
+              </button>
+            }
+          </div>
         </div>
       </section>
       <aside class="login-aside">
-        <div>
-          <p class="eyebrow">Por qué Pase</p>
-          <h2>Operación de puerta, sin improvisar</h2>
-          <p class="lede">Tres mecanismos que el recinto puede comprobar en directo: el código caduca, la concesión es atómica y la sala ve cada lectura.</p>
+        <div class="specimen">
+          <p class="specimen-kicker">Espécimen de consola · Puerta Pista A</p>
+          <div class="specimen-token">
+            <span>PASE1.7c2a.1840291.a3f91c</span>
+            <strong>{{ remaining() }}s</strong>
+          </div>
+          <ul class="specimen-log">
+            <li><span class="ok">14:47:19 · PUERTA A · GRANTED · 11ms</span></li>
+            <li><span class="bad">14:47:21 · PUERTA A · QR caducado · 8ms</span></li>
+            <li>14:47:22 · PUERTA A · ya usado · 9ms</li>
+          </ul>
         </div>
-        <article class="showcase-card">
-          <span class="icon-tile"><lucide-icon name="Timer" [size]="16" [strokeWidth]="1.75"></lucide-icon></span>
-          <div>
-            <h2>QR TOTP rotativo de 15 s</h2>
-            <p>Cada código vive un paso. Una captura antigua se rechaza en puerta como QR caducado.</p>
-          </div>
-        </article>
-        <article class="showcase-card">
-          <span class="icon-tile"><lucide-icon name="Database" [size]="16" [strokeWidth]="1.75"></lucide-icon></span>
-          <div>
-            <h2>Concurrencia PostgreSQL FOR UPDATE</h2>
-            <p>Dos tornos que leen el mismo billete serializan en la base: uno entra y el otro recibe ya usado.</p>
-          </div>
-        </article>
-        <article class="showcase-card">
-          <span class="icon-tile"><lucide-icon name="Activity" [size]="16" [strokeWidth]="1.75"></lucide-icon></span>
-          <div>
-            <h2>Telemetría SSE en tiempo real</h2>
-            <p>Aforo, ritmo de accesos y alertas de seguridad llegan a la sala de control sin recargar.</p>
-          </div>
-        </article>
+        <h2>Control de accesos con validación atómica y QR rotativo.</h2>
       </aside>
     </main>
   `,
 })
-export class LoginPage {
+export class LoginPage implements OnInit, OnDestroy {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
 
   email = 'organizador@pase.example.test';
   password = 'demo-1234';
   readonly busy = signal(false);
+  readonly remaining = signal(15);
+  private timer: number | null = null;
 
   readonly demoAccounts = [
     { role: 'Organización', name: 'Lucía Méndez', email: 'organizador@pase.example.test' },
     { role: 'Puerta', name: 'Carlos Vega', email: 'puerta@pase.example.test' },
     { role: 'Asistente', name: 'Sofía Ruiz', email: 'asistente@pase.example.test' },
   ];
+
+  ngOnInit(): void {
+    this.timer = window.setInterval(() => {
+      this.remaining.update((value) => (value <= 1 ? 15 : value - 1));
+    }, 1000);
+  }
+
+  ngOnDestroy(): void {
+    if (this.timer !== null) {
+      window.clearInterval(this.timer);
+    }
+  }
 
   async loginDemo(email: string): Promise<void> {
     this.email = email;
