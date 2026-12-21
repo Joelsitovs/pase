@@ -1,0 +1,180 @@
+package domain
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Role string
+
+const (
+	RoleOrganizer    Role = "organizador"
+	RoleGateOperator Role = "operario_puerta"
+	RoleAttendee     Role = "asistente"
+)
+
+func (r Role) Valid() bool {
+	switch r {
+	case RoleOrganizer, RoleGateOperator, RoleAttendee:
+		return true
+	default:
+		return false
+	}
+}
+
+type EventStatus string
+
+const (
+	EventDraft    EventStatus = "draft"
+	EventLive     EventStatus = "live"
+	EventFinished EventStatus = "finished"
+)
+
+func (s EventStatus) Valid() bool {
+	switch s {
+	case EventDraft, EventLive, EventFinished:
+		return true
+	default:
+		return false
+	}
+}
+
+type GateStatus string
+
+const (
+	GateActive GateStatus = "active"
+	GatePaused GateStatus = "paused"
+)
+
+func (s GateStatus) Valid() bool {
+	return s == GateActive || s == GatePaused
+}
+
+type TicketStatus string
+
+const (
+	TicketValid     TicketStatus = "valid"
+	TicketCheckedIn TicketStatus = "checked_in"
+	TicketRevoked   TicketStatus = "revoked"
+)
+
+func (s TicketStatus) Valid() bool {
+	switch s {
+	case TicketValid, TicketCheckedIn, TicketRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+type AccessAction string
+
+const (
+	ActionEntry AccessAction = "entry"
+	ActionExit  AccessAction = "exit"
+)
+
+type AccessResult string
+
+const (
+	ResultGranted              AccessResult = "granted"
+	ResultRejectedExpiredQR    AccessResult = "rejected_expired_qr"
+	ResultRejectedAlreadyUsed  AccessResult = "rejected_already_used"
+	ResultRejectedWrongZone    AccessResult = "rejected_wrong_zone"
+	ResultRejectedRevoked      AccessResult = "rejected_revoked"
+	ResultRejectedInvalidQR    AccessResult = "rejected_invalid_qr"
+	ResultRejectedCapacityFull AccessResult = "rejected_capacity_full"
+)
+
+type User struct {
+	ID           uuid.UUID
+	Email        string
+	PasswordHash string
+	FullName     string
+	Role         Role
+	CreatedAt    time.Time
+}
+
+type Session struct {
+	TokenHash string
+	UserID    uuid.UUID
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+type Event struct {
+	ID            uuid.UUID
+	Slug          string
+	Name          string
+	VenueName     string
+	City          string
+	StartsAt      time.Time
+	EndsAt        time.Time
+	Status        EventStatus
+	TotalCapacity int
+	CreatedBy     uuid.UUID
+	CreatedAt     time.Time
+}
+
+type Zone struct {
+	ID           uuid.UUID
+	EventID      uuid.UUID
+	Name         string
+	Code         string
+	Capacity     int
+	ColorHex     string
+	AllowReentry bool
+	CreatedAt    time.Time
+}
+
+type Gate struct {
+	ID        uuid.UUID
+	EventID   uuid.UUID
+	ZoneID    uuid.UUID
+	Name      string
+	Code      string
+	Status    GateStatus
+	CreatedAt time.Time
+}
+
+type Ticket struct {
+	ID          uuid.UUID
+	EventID     uuid.UUID
+	ZoneID      uuid.UUID
+	HolderName  string
+	HolderEmail string
+	SeatLabel   *string
+	TOTPSecret  []byte
+	Status      TicketStatus
+	CheckedInAt *time.Time
+	LastGateID  *uuid.UUID
+	ExternalRef *string
+	CreatedAt   time.Time
+}
+
+type AccessLog struct {
+	ID         uuid.UUID
+	EventID    uuid.UUID
+	TicketID   *uuid.UUID
+	GateID     uuid.UUID
+	OperatorID *uuid.UUID
+	Action     AccessAction
+	Result     AccessResult
+	Reason     string
+	ScannedAt  time.Time
+}
+
+type QRToken struct {
+	Payload     string
+	ValidUntil  time.Time
+	StepSeconds int
+}
+
+type ValidationOutcome struct {
+	Result AccessResult
+	Action AccessAction
+	Reason string
+	Ticket *Ticket
+	Log    AccessLog
+}

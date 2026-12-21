@@ -1,0 +1,245 @@
+package postgres_test
+
+import (
+	"context"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Joelsitovs/pase/apps/api/internal/domain"
+	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
+	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/postgres"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func testDatabaseURL() string {
+	if url := os.Getenv("TEST_DATABASE_URL"); url != "" {
+		return url
+	}
+	if url := os.Getenv("DATABASE_URL"); strings.Contains(url, "pase_test") {
+		return url
+	}
+	return "postgres://pase@localhost:5432/pase_test?sslmode=disable"
+}
+
+func testPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	url := testDatabaseURL()
+	ctx := context.Background()
+	pool, err := postgres.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("postgres: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := postgres.Migrate(ctx, pool, postgres.FindMigrationsDir()); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return pool
+}
+
+type fixture struct {
+	store     *postgres.Store
+	validator *postgres.Validator
+	qr        *crypto.Engine
+	operator  domain.User
+	event     domain.Event
+	zone      domain.Zone
+	otherZone domain.Zone
+	gate      domain.Gate
+	otherGate domain.Gate
+}
+
+func setupFixture(t *testing.T, allowReentry bool, capacity int) fixture {
+	t.Helper()
+	pool := testPool(t)
+	store := postgres.NewStore(pool)
+	qr := crypto.NewEngine(1)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	hash, err := crypto.HashPassword("demo-1234")
+	if err != nil {
+		t.Fatal(err)
+	}
+	organizer, err := store.UpsertByEmail(ctx, domain.User{
+		ID: uuid.New(), Email: "org-" + uuid.NewString() + "@pase.example.test", PasswordHash: hash,
+		FullName: "Org Test", Role: domain.RoleOrganizer, CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	operator, err := store.UpsertByEmail(ctx, domain.User{
+		ID: uuid.New(), Email: "op-" + uuid.NewString() + "@pase.example.test", PasswordHash: hash,
+		FullName: "Op Test", Role: domain.RoleGateOperator, CreatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := domain.Event{
+		ID: uuid.New(), Slug: "evt-" + uuid.NewString()[:8], Name: "Evento Test", VenueName: "Sala", City: "Madrid",
+		StartsAt: now, EndsAt: now.Add(4 * time.Hour), Status: domain.EventLive, TotalCapacity: 100, CreatedBy: organizer.ID, CreatedAt: now,
+	}
+	if err := store.CreateEvent(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Pista", Code: "P1", Capacity: capacity, ColorHex: "#22D3EE", AllowReentry: allowReentry, CreatedAt: now}
+	if err := store.CreateZone(ctx, zone); err != nil {
+		t.Fatal(err)
+	}
+	other := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Grada", Code: "G1", Capacity: capacity, ColorHex: "#A78BFA", AllowReentry: false, CreatedAt: now}
+	if err := store.CreateZone(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	gate := domain.Gate{ID: uuid.New(), EventID: event.ID, ZoneID: zone.ID, Name: "Puerta 1", Code: "GTA", Status: domain.GateActive, CreatedAt: now}
+	if err := store.CreateGate(ctx, gate); err != nil {
+		t.Fatal(err)
+	}
+	otherGate := domain.Gate{ID: uuid.New(), EventID: event.ID, ZoneID: other.ID, Name: "Puerta 2", Code: "GTB", Status: domain.GateActive, CreatedAt: now}
+	if err := store.CreateGate(ctx, otherGate); err != nil {
+		t.Fatal(err)
+	}
+	return fixture{store: store, validator: postgres.NewValidator(store, qr), qr: qr, operator: operator, event: event, zone: zone, otherZone: other, gate: gate, otherGate: otherGate}
+}
+
+func issue(t *testing.T, fx fixture, status domain.TicketStatus) domain.Ticket {
+	t.Helper()
+	secret, err := crypto.NewTicketSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := domain.Ticket{
+		ID: uuid.New(), EventID: fx.event.ID, ZoneID: fx.zone.ID, HolderName: "Asistente", HolderEmail: "a@pase.example.test",
+		TOTPSecret: secret, Status: status, CreatedAt: time.Now().UTC(),
+	}
+	if err := fx.store.CreateTicket(context.Background(), ticket); err != nil {
+		t.Fatal(err)
+	}
+	return ticket
+}
+
+func TestConcurrentScanExactlyOneGranted(t *testing.T) {
+	fx := setupFixture(t, false, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+
+	const n = 20
+	var granted, already atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func() {
+			defer wg.Done()
+			out, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, time.Now().UTC())
+			if err != nil {
+				t.Errorf("validate: %v", err)
+				return
+			}
+			switch out.Result {
+			case domain.ResultGranted:
+				granted.Add(1)
+			case domain.ResultRejectedAlreadyUsed:
+				already.Add(1)
+			default:
+				t.Errorf("unexpected result %s", out.Result)
+			}
+		}()
+	}
+	wg.Wait()
+	if granted.Load() != 1 || already.Load() != 19 {
+		t.Fatalf("expected 1 granted and 19 already_used, got granted=%d already=%d", granted.Load(), already.Load())
+	}
+}
+
+func TestExpiredQRRejected(t *testing.T) {
+	fx := setupFixture(t, false, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	past := time.Now().UTC().Add(-2 * time.Minute)
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, past)
+	out, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Result != domain.ResultRejectedExpiredQR {
+		t.Fatalf("got %s", out.Result)
+	}
+}
+
+func TestWrongZoneRejected(t *testing.T) {
+	fx := setupFixture(t, false, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	out, err := fx.validator.Validate(context.Background(), fx.otherGate.ID, fx.operator.ID, payload, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Result != domain.ResultRejectedWrongZone {
+		t.Fatalf("got %s", out.Result)
+	}
+}
+
+func TestRevokedTicketRejected(t *testing.T) {
+	fx := setupFixture(t, false, 50)
+	ticket := issue(t, fx, domain.TicketRevoked)
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	out, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Result != domain.ResultRejectedRevoked {
+		t.Fatalf("got %s", out.Result)
+	}
+}
+
+func TestReentryAllowsExitThenEntry(t *testing.T) {
+	fx := setupFixture(t, true, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	now := time.Now().UTC()
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+
+	first, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Result != domain.ResultGranted || first.Action != domain.ActionEntry {
+		t.Fatalf("first scan: %+v", first)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	exit, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exit.Result != domain.ResultGranted || exit.Action != domain.ActionExit {
+		t.Fatalf("exit scan: %+v", exit)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	reentry, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reentry.Result != domain.ResultGranted || reentry.Action != domain.ActionEntry {
+		t.Fatalf("reentry scan: %+v", reentry)
+	}
+}
+
+func TestInvalidSignatureRejected(t *testing.T) {
+	fx := setupFixture(t, false, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	tampered := payload[:len(payload)-1] + "0"
+	if tampered == payload {
+		tampered = payload[:len(payload)-1] + "1"
+	}
+	out, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, tampered, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Result != domain.ResultRejectedInvalidQR {
+		t.Fatalf("got %s", out.Result)
+	}
+}
