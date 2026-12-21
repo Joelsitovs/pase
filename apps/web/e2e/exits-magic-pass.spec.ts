@@ -105,4 +105,6 @@ test('salida baja el aforo, la reentrada respeta la política, el enlace mágico
 
   const authPdf = await page.request.get(`/api/v1/tickets/${pistaTicket!.id}/receipt.pdf`);
   expect(authPdf.headers()['content-type']).toContain('application/pdf');
+
+  await resetDemo(page);
 });
