@@ -6,7 +6,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
-import { ACCESS_RESULT_LABEL, AccessAction, GateSnapshot, OfflineScanResult, ValidationResponse, gateIsPaused } from '../core/models';
+import { ACCESS_RESULT_LABEL, AccessAction, GateSnapshot, OfflineScanResult, ValidationResponse, gateIsPaused, reentryPolicyLabel } from '../core/models';
 import { OfflineQueueStore, QueuedScan, newClientScanId } from '../core/offline-queue';
 import { connectLiveStream, LiveStreamHandle } from '../core/live-stream';
 
@@ -78,10 +78,8 @@ interface Feedback {
           </div>
           @if (paused()) {
             <span class="reentry-badge muted-badge">Lecturas bloqueadas</span>
-          } @else if (current.zone.allowReentry) {
-            <span class="reentry-badge">Reentrada permitida</span>
           } @else {
-            <span class="reentry-badge muted-badge">Sin reentrada</span>
+            <span class="reentry-badge" [class.muted-badge]="current.zone.reentryPolicy === 'none'">{{ reentryLabel(current.zone) }}</span>
           }
           <div class="occupancy-chip">
             Aforo {{ current.occupancy }} / {{ current.zone.capacity }}
@@ -89,12 +87,10 @@ interface Feedback {
         </div>
       }
 
-      @if (gate()?.zone?.allowReentry) {
-        <div class="mode-toggle">
-          <button type="button" class="ghost-btn" [class.active]="action() === 'entry'" (click)="action.set('entry')">Entrada</button>
-          <button type="button" class="ghost-btn" [class.active]="action() === 'exit'" (click)="action.set('exit')">Salida</button>
-        </div>
-      }
+      <div class="mode-toggle" role="group" aria-label="Entrada / Salida">
+        <button type="button" class="ghost-btn" [class.active]="action() === 'entry'" (click)="action.set('entry')">Entrada</button>
+        <button type="button" class="ghost-btn" [class.active]="action() === 'exit'" (click)="action.set('exit')">Salida</button>
+      </div>
     </section>
 
     <div class="split scanner-split">
@@ -202,6 +198,10 @@ export class ScannerPage implements OnInit, OnDestroy {
     return ACCESS_RESULT_LABEL[result] ?? result;
   }
 
+  reentryLabel(zone: GateSnapshot['zone']): string {
+    return reentryPolicyLabel(zone);
+  }
+
   async ngOnInit(): Promise<void> {
     window.addEventListener('online', this.onlineHandler);
     window.addEventListener('offline', this.offlineHandler);
@@ -269,7 +269,6 @@ export class ScannerPage implements OnInit, OnDestroy {
       const wanted = this.route.snapshot.paramMap.get('gateId') ?? this.gate()?.id;
       const current =
         gates.find((item) => item.id === wanted) ??
-        gates.find((item) => item.zone.allowReentry) ??
         gates[0] ??
         null;
       this.gate.set(current);
@@ -302,7 +301,7 @@ export class ScannerPage implements OnInit, OnDestroy {
       });
       return;
     }
-    const action = gate.zone.allowReentry ? this.action() : 'entry';
+    const action = this.action();
     if (this.offlineActive()) {
       const queued: QueuedScan = {
         clientScanId: newClientScanId(),
@@ -338,7 +337,7 @@ export class ScannerPage implements OnInit, OnDestroy {
     this.showFeedback({
       granted,
       title: granted ? 'ACCESO PERMITIDO' : 'ACCESO DENEGADO',
-      reason: granted ? result.reason : this.denialReason(result),
+        reason: granted ? result.reason : result.reason || this.denialReason(result),
       holder: result.ticket?.holderName,
       zone: gate.zone.name,
       seat: result.ticket?.seatLabel ?? undefined,

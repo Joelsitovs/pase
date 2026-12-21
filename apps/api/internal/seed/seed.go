@@ -78,23 +78,23 @@ func Apply(ctx context.Context, store *postgres.Store) error {
 		return err
 	}
 
-	pista, err := upsertZone(ctx, store, noche.ID, "Pista General", "PISTA", 2800, "#22D3EE", true)
+	pista, err := upsertZone(ctx, store, noche.ID, "Pista General", "PISTA", 2800, "#22D3EE", domain.ReentryLimited, 1)
 	if err != nil {
 		return err
 	}
-	grada, err := upsertZone(ctx, store, noche.ID, "Grada Norte", "GRADA", 1000, "#A78BFA", false)
+	grada, err := upsertZone(ctx, store, noche.ID, "Grada Norte", "GRADA", 1000, "#A78BFA", domain.ReentryNone, 0)
 	if err != nil {
 		return err
 	}
-	vip, err := upsertZone(ctx, store, noche.ID, "VIP Backstage", "VIP", 400, "#F59E0B", true)
+	vip, err := upsertZone(ctx, store, noche.ID, "VIP Backstage", "VIP", 400, "#F59E0B", domain.ReentryUnlimited, 0)
 	if err != nil {
 		return err
 	}
-	arena, err := upsertZone(ctx, store, costa.ID, "Arena Central", "ARENA", 2000, "#34D399", true)
+	arena, err := upsertZone(ctx, store, costa.ID, "Arena Central", "ARENA", 2000, "#34D399", domain.ReentryUnlimited, 0)
 	if err != nil {
 		return err
 	}
-	palco, err := upsertZone(ctx, store, costa.ID, "Palco del Puerto", "PALCO", 800, "#FB7185", false)
+	palco, err := upsertZone(ctx, store, costa.ID, "Palco del Puerto", "PALCO", 800, "#FB7185", domain.ReentryNone, 0)
 	if err != nil {
 		return err
 	}
@@ -274,10 +274,13 @@ func Apply(ctx context.Context, store *postgres.Store) error {
 	return nil
 }
 
-func upsertZone(ctx context.Context, store *postgres.Store, eventID uuid.UUID, name, code string, capacity int, color string, reentry bool) (domain.Zone, error) {
-	return store.UpsertZoneByCode(ctx, domain.Zone{
-		ID: uuid.New(), EventID: eventID, Name: name, Code: code, Capacity: capacity, ColorHex: color, AllowReentry: reentry, CreatedAt: time.Now().UTC(),
-	})
+func upsertZone(ctx context.Context, store *postgres.Store, eventID uuid.UUID, name, code string, capacity int, color string, policy domain.ReentryPolicy, maxReentries int) (domain.Zone, error) {
+	zone := domain.Zone{
+		ID: uuid.New(), EventID: eventID, Name: name, Code: code, Capacity: capacity, ColorHex: color,
+		ReentryPolicy: policy, MaxReentries: maxReentries, CreatedAt: time.Now().UTC(),
+	}
+	zone.SyncReentry()
+	return store.UpsertZoneByCode(ctx, zone)
 }
 
 func upsertGate(ctx context.Context, store *postgres.Store, eventID, zoneID uuid.UUID, name, code string, status domain.GateStatus) (domain.Gate, error) {

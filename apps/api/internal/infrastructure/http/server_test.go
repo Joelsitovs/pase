@@ -64,7 +64,8 @@ func TestHealthAndLoginCookie(t *testing.T) {
 	webhooks := application.NewWebhookService(store, clock, "pase-test-webhook-secret", true)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret"}, pool, auth, catalog, validator).WithLive(liveSvc, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security)
+	passes := application.NewPassService(catalog, clock, "pase-test-magic-secret")
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret", MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(liveSvc, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
 	h := srv.Handler()
 
 	livez := httptest.NewRecorder()
@@ -139,7 +140,8 @@ func setupAPI(t *testing.T) apiEnv {
 	webhooks := application.NewWebhookService(store, clock, "pase-test-webhook-secret", true)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security)
+	passes := application.NewPassService(catalog, clock, "pase-test-magic-secret")
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret", MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
 	return apiEnv{handler: srv.Handler(), store: store, qr: qr}
 }
 
@@ -191,7 +193,7 @@ func TestTicketsMineAndQRTokenRoles(t *testing.T) {
 	if err := env.store.CreateEvent(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Pista", Code: "P1", Capacity: 40, ColorHex: "#22D3EE", AllowReentry: true, CreatedAt: now}
+	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Pista", Code: "P1", Capacity: 40, ColorHex: "#22D3EE", AllowReentry: true, ReentryPolicy: domain.ReentryUnlimited, CreatedAt: now}
 	if err := env.store.CreateZone(ctx, zone); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +289,7 @@ func TestValidateExitReentryAndOfflineSyncHTTP(t *testing.T) {
 	if err := env.store.CreateEvent(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Arena", Code: "AR", Capacity: 20, ColorHex: "#34D399", AllowReentry: true, CreatedAt: now}
+	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Arena", Code: "AR", Capacity: 20, ColorHex: "#34D399", AllowReentry: true, ReentryPolicy: domain.ReentryUnlimited, CreatedAt: now}
 	if err := env.store.CreateZone(ctx, zone); err != nil {
 		t.Fatal(err)
 	}

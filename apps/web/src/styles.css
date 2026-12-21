@@ -539,6 +539,7 @@ input:focus, select:focus, textarea:focus {
 }
 .status[data-status="live"]::before, .status[data-status="active"]::before, .status[data-status="valid"]::before { background: var(--status-granted); }
 .status[data-status="checked_in"]::before { background: var(--ink-primary); }
+.status[data-status="checked_out"]::before { background: var(--ink-muted); }
 .status[data-status="paused"]::before, .status[data-status="draft"]::before { background: var(--status-warn); }
 .status[data-status="revoked"]::before, .status[data-status="finished"]::before { background: var(--status-denied); }
 
@@ -887,7 +888,12 @@ brn-switch-thumb, [brnSwitchThumb] {
   color: #d4d4d8;
 }
 .wallet-actions { justify-content: center; margin: 0.3rem 1rem 0.2rem; }
-.wallet-pass .ghost-btn, .wallet-pass .status { color: #fafafa; }
+.wallet-pass .ghost-btn {
+  color: #fafafa;
+  background: #111113;
+  border-color: #3f3f46;
+}
+.wallet-pass .ghost-btn:hover { background: #18181b; }
 .wallet-pass .status { color: #d4d4d8; }
 
 .scanner-toolbar { margin-bottom: 0.8rem; }
@@ -906,7 +912,63 @@ brn-switch-thumb, [brnSwitchThumb] {
 .reentry-badge { color: var(--status-granted); border-color: var(--status-granted-border); background: var(--status-granted-bg); }
 .muted-badge { color: var(--ink-muted); border-color: var(--border-subtle); background: var(--bg-subtle); }
 .gate-meta { margin: 0.8rem 0; justify-content: space-between; }
-.mode-toggle { margin-top: 0.5rem; }
+.mode-toggle {
+  margin-top: 0.5rem;
+  display: inline-flex;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.mode-toggle .ghost-btn {
+  border: 0;
+  border-radius: 0;
+  border-right: 1px solid var(--border-subtle);
+}
+.mode-toggle .ghost-btn:last-child { border-right: 0; }
+.occupancy-warn {
+  margin: 0.6rem 0 0.8rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--status-warn-border);
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  font-size: 13px;
+}
+.occupancy-warn[data-tone="red"] {
+  border-color: var(--status-denied-border, #fecaca);
+  background: var(--status-denied-bg, #fef2f2);
+  color: var(--status-denied);
+}
+.threshold-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 0.12rem 0.45rem;
+  font-size: 11px;
+  font-weight: 500;
+}
+.threshold-badge[data-tone="amber"] {
+  color: var(--status-warn);
+  border-color: var(--status-warn-border);
+  background: var(--status-warn-bg);
+}
+.threshold-badge[data-tone="red"] {
+  color: var(--status-denied);
+  border-color: var(--status-denied-border, #fecaca);
+  background: var(--status-denied-bg, #fef2f2);
+}
+.magic-shell {
+  min-height: 100vh;
+  background: #ffffff;
+  color: #09090b;
+  padding: 1.4rem 1.2rem 2rem;
+}
+.zone-policy-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
 .reader-box { min-height: 240px; border-radius: 6px; overflow: hidden; background: #09090b; margin-bottom: 0.7rem; }
 .manual-input {
   width: 100%;

@@ -14,6 +14,7 @@ test('cesión de entrada invalida de inmediato el QR del titular anterior', asyn
   }
   await expect(page.getByRole('heading', { name: 'Noche Sonora Madrid 2026' })).toBeVisible();
 
+  await expect(page.locator('.token-preview')).toContainText('PASE1.');
   const captured = (await page.locator('.token-preview').innerText()).trim();
   expect(captured.startsWith('PASE1.')).toBeTruthy();
 

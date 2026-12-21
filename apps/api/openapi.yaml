@@ -23,6 +23,7 @@ tags:
   - name: Auditoría
   - name: Cesiones
   - name: Seguridad
+  - name: Pases
 paths:
   /livez:
     get:
@@ -175,6 +176,7 @@ paths:
     post:
       tags: [Zonas]
       summary: Crear zona
+      description: Organización configura `reentryPolicy` (`none`, `limited`, `unlimited`) y `maxReentries` cuando la política es limitada.
       security: [{ cookieAuth: [] }]
       responses:
         "201":
@@ -185,6 +187,7 @@ paths:
     patch:
       tags: [Zonas]
       summary: Actualizar zona
+      description: Permite cambiar aforo, color y política de reentrada (`reentryPolicy`, `maxReentries`).
       security: [{ cookieAuth: [] }]
       responses:
         "200":
@@ -249,7 +252,10 @@ paths:
     post:
       tags: [Validación]
       summary: Validar un QR de forma atómica
-      description: Abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y registra la lectura.
+      description: |
+        Abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y registra la lectura.
+        `action: exit` solo se concede si el billete está `checked_in` en esa zona; entonces pasa a `checked_out` y baja el aforo en directo.
+        Tras una salida, `action: entry` aplica la política de reentrada: `none` → `rejected_reentry_not_allowed`, `limited` → `rejected_reentry_limit` al agotar `maxReentries`, `unlimited` permite volver.
       security: [{ cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/GateId"
@@ -394,6 +400,86 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QRToken"
+  /api/v1/tickets/{ticketId}/magic-link:
+    post:
+      tags: [Pases]
+      summary: Crear enlace mágico firmado
+      description: Genera un token HMAC-SHA256 con el identificador del billete y caducidad. Permitido para el titular o para organización. Devuelve `/pass/magic/{token}`.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+      responses:
+        "201":
+          description: Enlace mágico
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MagicLink"
+  /api/v1/tickets/{ticketId}/receipt.pdf:
+    get:
+      tags: [Pases]
+      summary: Descargar comprobante PDF
+      description: Comprobante informativo en `application/pdf`. Para entrar en puerta se requiere el QR dinámico en directo.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+      responses:
+        "200":
+          description: PDF del comprobante
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+  /api/v1/pass/magic/{token}:
+    get:
+      tags: [Pases]
+      summary: Abrir pase con enlace mágico
+      description: Endpoint público. Verifica la firma HMAC y la caducidad. Si el billete está revocado, devuelve el pase marcado como revocado y no entrega un QR vivo.
+      parameters:
+        - $ref: "#/components/parameters/MagicToken"
+      responses:
+        "200":
+          description: Pase público
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MagicPass"
+        "401":
+          description: Token manipulado o caducado
+  /api/v1/pass/magic/{token}/qr-token:
+    get:
+      tags: [Pases]
+      summary: QR rotativo del enlace mágico
+      description: Endpoint público. Entrega el payload TOTP de 15 segundos si el token es válido y el billete no está revocado.
+      parameters:
+        - $ref: "#/components/parameters/MagicToken"
+      responses:
+        "200":
+          description: Payload TOTP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRToken"
+        "401":
+          description: Token manipulado o caducado
+        "403":
+          description: Billete revocado
+  /api/v1/pass/magic/{token}/receipt.pdf:
+    get:
+      tags: [Pases]
+      summary: Comprobante PDF del enlace mágico
+      description: Endpoint público. Devuelve el mismo comprobante `application/pdf` si el token HMAC es válido.
+      parameters:
+        - $ref: "#/components/parameters/MagicToken"
+      responses:
+        "200":
+          description: PDF del comprobante
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
   /api/v1/tickets/{ticketId}/transfers:
     parameters:
       - $ref: "#/components/parameters/TicketId"
@@ -757,6 +843,12 @@ components:
       required: true
       schema: { type: string }
       description: Token CSPRNG de la cesión, entregado una sola vez al crearla
+    MagicToken:
+      in: path
+      name: token
+      required: true
+      schema: { type: string }
+      description: Token HMAC-SHA256 del enlace mágico (billete + caducidad)
     ResultFilter:
       in: query
       name: result
@@ -771,6 +863,8 @@ components:
           - rejected_invalid_qr
           - rejected_capacity_full
           - rejected_gate_paused
+          - rejected_reentry_not_allowed
+          - rejected_reentry_limit
     GateFilter:
       in: query
       name: gate_id
@@ -835,8 +929,43 @@ components:
             - rejected_invalid_qr
             - rejected_capacity_full
             - rejected_gate_paused
+            - rejected_reentry_not_allowed
+            - rejected_reentry_limit
         action: { type: string }
         reason: { type: string }
+    MagicLink:
+      type: object
+      properties:
+        token: { type: string }
+        url: { type: string, example: "/pass/magic/dGVzdA" }
+        expiresAt: { type: string, format: date-time }
+    MagicPass:
+      type: object
+      properties:
+        ticket: { type: object }
+        expiresAt: { type: string, format: date-time }
+        revoked: { type: boolean }
+    Zone:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+        capacity: { type: integer }
+        colorHex: { type: string }
+        allowReentry: { type: boolean }
+        reentryPolicy: { type: string, enum: [none, limited, unlimited] }
+        maxReentries: { type: integer }
+    Ticket:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        holderName: { type: string }
+        holderEmail: { type: string }
+        status: { type: string, enum: [valid, checked_in, checked_out, revoked] }
+        reentriesUsed: { type: integer }
+        exitedAt: { type: string, format: date-time, nullable: true }
     Gate:
       type: object
       properties:
@@ -925,7 +1054,7 @@ components:
             zoneName: { type: string }
             zoneCode: { type: string }
             seatLabel: { type: string, nullable: true }
-            ticketStatus: { type: string, enum: [valid, checked_in, revoked] }
+            ticketStatus: { type: string, enum: [valid, checked_in, checked_out, revoked] }
             holderName: { type: string }
             holderEmail: { type: string }
     EventTransfer:

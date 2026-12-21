@@ -134,11 +134,13 @@ func (s *CatalogService) ListZones(ctx context.Context, actor domain.User, event
 }
 
 type ZoneInput struct {
-	Name         string
-	Code         string
-	Capacity     int
-	ColorHex     string
-	AllowReentry bool
+	Name          string
+	Code          string
+	Capacity      int
+	ColorHex      string
+	AllowReentry  bool
+	ReentryPolicy domain.ReentryPolicy
+	MaxReentries  int
 }
 
 func (s *CatalogService) CreateZone(ctx context.Context, actor domain.User, eventID uuid.UUID, in ZoneInput) (domain.Zone, error) {
@@ -363,6 +365,10 @@ func (s *CatalogService) QRToken(ctx context.Context, actor domain.User, ticketI
 	if ticket.Status == domain.TicketRevoked {
 		return domain.QRToken{}, domain.ErrForbidden
 	}
+	return s.issueQRToken(ticket), nil
+}
+
+func (s *CatalogService) issueQRToken(ticket domain.Ticket) domain.QRToken {
 	now := s.clock.Now()
 	payload, step, validUntil := s.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
 	return domain.QRToken{
@@ -371,7 +377,34 @@ func (s *CatalogService) QRToken(ctx context.Context, actor domain.User, ticketI
 		ValidUntil:  validUntil,
 		StepSeconds: s.qr.StepSeconds(),
 		ServerTime:  now,
-	}, nil
+	}
+}
+
+func (s *CatalogService) TicketPassByID(ctx context.Context, ticketID uuid.UUID) (domain.TicketPass, error) {
+	ticket, err := s.tickets.GetByID(ctx, ticketID)
+	if err != nil {
+		return domain.TicketPass{}, err
+	}
+	event, err := s.events.GetByID(ctx, ticket.EventID)
+	if err != nil {
+		return domain.TicketPass{}, err
+	}
+	zone, err := s.zones.GetByID(ctx, ticket.ZoneID)
+	if err != nil {
+		return domain.TicketPass{}, err
+	}
+	return domain.TicketPass{Ticket: ticket, Event: event, Zone: zone}, nil
+}
+
+func (s *CatalogService) PublicQRToken(ctx context.Context, ticketID uuid.UUID) (domain.QRToken, error) {
+	ticket, err := s.tickets.GetByID(ctx, ticketID)
+	if err != nil {
+		return domain.QRToken{}, err
+	}
+	if ticket.Status == domain.TicketRevoked {
+		return domain.QRToken{}, domain.ErrForbidden
+	}
+	return s.issueQRToken(ticket), nil
 }
 
 func (s *CatalogService) ListMyTickets(ctx context.Context, actor domain.User) ([]domain.TicketPass, error) {
@@ -553,13 +586,35 @@ func normalizeZone(in ZoneInput) (domain.Zone, error) {
 	if name == "" || code == "" || in.Capacity <= 0 || !hexColorRe.MatchString(color) {
 		return domain.Zone{}, domain.ErrInvalidInput
 	}
-	return domain.Zone{
-		Name:         name,
-		Code:         code,
-		Capacity:     in.Capacity,
-		ColorHex:     color,
-		AllowReentry: in.AllowReentry,
-	}, nil
+	policy := in.ReentryPolicy
+	if policy == "" {
+		if in.AllowReentry {
+			policy = domain.ReentryUnlimited
+		} else {
+			policy = domain.ReentryNone
+		}
+	}
+	if !policy.Valid() {
+		return domain.Zone{}, domain.ErrInvalidInput
+	}
+	maxReentries := in.MaxReentries
+	if policy == domain.ReentryLimited {
+		if maxReentries < 1 {
+			return domain.Zone{}, domain.ErrInvalidInput
+		}
+	} else {
+		maxReentries = 0
+	}
+	zone := domain.Zone{
+		Name:          name,
+		Code:          code,
+		Capacity:      in.Capacity,
+		ColorHex:      color,
+		ReentryPolicy: policy,
+		MaxReentries:  maxReentries,
+	}
+	zone.SyncReentry()
+	return zone, nil
 }
 
 func (s *CatalogService) normalizeGate(ctx context.Context, eventID uuid.UUID, in GateInput) (domain.Gate, error) {
