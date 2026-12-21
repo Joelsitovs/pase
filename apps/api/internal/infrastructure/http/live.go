@@ -70,7 +70,11 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	ch, cancel := s.live.Hub().Subscribe(id)
-	defer cancel()
+	s.metrics.IncSSE()
+	defer func() {
+		cancel()
+		s.metrics.DecSSE()
+	}()
 
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()

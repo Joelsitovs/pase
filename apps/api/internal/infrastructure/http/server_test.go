@@ -16,6 +16,7 @@ import (
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
 	httpinfra "github.com/Joelsitovs/pase/apps/api/internal/infrastructure/http"
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/postgres"
+	"github.com/Joelsitovs/pase/apps/api/internal/observability"
 	"github.com/Joelsitovs/pase/apps/api/internal/realtime"
 	"github.com/Joelsitovs/pase/apps/api/internal/seed"
 	"github.com/google/uuid"
@@ -65,7 +66,9 @@ func TestHealthAndLoginCookie(t *testing.T) {
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
 	passes := application.NewPassService(catalog, clock, "pase-test-magic-secret")
-	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret", MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(liveSvc, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
+	metrics := observability.New()
+	demo.WithObservability(metrics)
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret", MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(liveSvc, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes).WithObservability(metrics)
 	h := srv.Handler()
 
 	livez := httptest.NewRecorder()
@@ -136,12 +139,13 @@ func setupAPI(t *testing.T) apiEnv {
 	hub := realtime.NewHub()
 	live := application.NewLiveService(store, hub, clock)
 	security := application.NewSecurityService(store, hub, clock)
-	demo := application.NewDemoService(true, store, validator, live, qr, seed.Resetter{Store: store}, clock).WithSecurity(security)
+	metrics := observability.New()
+	demo := application.NewDemoService(true, store, validator, live, qr, seed.Resetter{Store: store}, clock).WithSecurity(security).WithObservability(metrics)
 	webhooks := application.NewWebhookService(store, clock, "pase-test-webhook-secret", true)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
 	passes := application.NewPassService(catalog, clock, "pase-test-magic-secret")
-	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret", MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret", MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes).WithObservability(metrics)
 	return apiEnv{handler: srv.Handler(), store: store, qr: qr}
 }
 

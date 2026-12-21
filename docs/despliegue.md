@@ -30,6 +30,7 @@ La cookie de sesión se llama `__session`. Firebase Hosting reenvía esa cookie 
 - `/api/**`
 - `/livez`
 - `/readyz`
+- `/metrics`
 - `/docs`
 - `/openapi.yaml`
 

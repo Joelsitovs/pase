@@ -240,6 +240,20 @@ export interface LiveMetrics {
   recent_scans: AccessLog[];
 }
 
+export interface ObservabilitySummary {
+  validationLatencyMs: {
+    p50: number;
+    p95: number;
+    p99: number;
+    lastMs: number;
+  };
+  validationsTotal: number;
+  rejectionsTotal: number;
+  rejectionRatePct: number;
+  sseActiveConnections: number;
+  uptimeSeconds: number;
+}
+
 export interface RushSummary {
   granted: number;
   rejected_already_used: number;

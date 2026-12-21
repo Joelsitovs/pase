@@ -19,6 +19,13 @@
         }
       },
       {
+        "source": "/metrics",
+        "run": {
+          "serviceId": "pase-api",
+          "region": "europe-southwest1"
+        }
+      },
+      {
         "source": "/readyz",
         "run": {
           "serviceId": "pase-api",
