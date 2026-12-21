@@ -62,7 +62,8 @@ func main() {
 	demo := application.NewDemoService(demoMode, store, validator, live, qr, seed.Resetter{Store: store}, clock)
 	webhooks := application.NewWebhookService(store, clock, webhookSecret, demoMode)
 	audit := application.NewAuditService(store)
-	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit)
+	transfers := application.NewTransferService(store, store, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers)
 
 	httpServer := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

@@ -52,6 +52,10 @@ func (s *Store) GetByEmail(ctx context.Context, email string) (domain.User, erro
 	`, email))
 }
 
+func (s *Store) GetUserByEmail(ctx context.Context, email string) (domain.User, error) {
+	return s.GetByEmail(ctx, email)
+}
+
 func (s *Store) GetByID(ctx context.Context, id uuid.UUID) (domain.User, error) {
 	return scanUser(s.pool.QueryRow(ctx, `
 		SELECT id, email, password_hash, full_name, role, created_at FROM users WHERE id=$1

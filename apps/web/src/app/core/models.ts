@@ -270,3 +270,51 @@ export function occupancyTone(percent: number): 'normal' | 'amber' | 'red' {
   }
   return 'normal';
 }
+
+export type TransferStatus = 'pending' | 'accepted' | 'cancelled' | 'expired';
+
+export interface TicketTransfer {
+  id: string;
+  ticketId: string;
+  fromUserId: string | null;
+  fromHolderName: string;
+  fromHolderEmail: string;
+  toHolderName: string;
+  toEmail: string;
+  status: TransferStatus;
+  expiresAt: string;
+  createdAt: string;
+  acceptedAt: string | null;
+  acceptedByUserId: string | null;
+  previousSecretFingerprint: string | null;
+  newSecretFingerprint: string | null;
+  token?: string;
+  transferUrl?: string;
+}
+
+export interface TransferPreview extends TicketTransfer {
+  eventName: string;
+  venueName: string;
+  city: string;
+  zoneName: string;
+  zoneCode: string;
+  seatLabel: string | null;
+  ticketStatus: TicketStatus;
+  holderName: string;
+  holderEmail: string;
+}
+
+export interface EventTransfer extends TicketTransfer {
+  ticketStatus: TicketStatus;
+  seatLabel: string | null;
+  zoneName: string;
+  zoneCode: string;
+  externalRef: string | null;
+}
+
+export const TRANSFER_STATUS_LABEL: Record<TransferStatus, string> = {
+  pending: 'Pendiente',
+  accepted: 'Aceptada',
+  cancelled: 'Cancelada',
+  expired: 'Caducada',
+};

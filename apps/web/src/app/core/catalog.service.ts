@@ -5,6 +5,7 @@ import {
   AccessLog,
   AuditRow,
   EventItem,
+  EventTransfer,
   Gate,
   GateSnapshot,
   OfflineScanInput,
@@ -15,6 +16,8 @@ import {
   SearchCatalog,
   Ticket,
   TicketPass,
+  TicketTransfer,
+  TransferPreview,
   ValidationResponse,
   WebhookDelivery,
   WebhookSyncResult,
@@ -177,5 +180,29 @@ export class CatalogService {
     return this.api.post<WebhookSyncResult>(`/api/v1/events/${eventId}/webhooks/simulate`, {
       ...(idempotencyKey ? { idempotencyKey } : {}),
     });
+  }
+
+  createTransfer(ticketId: string, body: { toHolderName: string; toEmail: string }): Promise<TicketTransfer> {
+    return this.api.post<TicketTransfer>(`/api/v1/tickets/${ticketId}/transfers`, body);
+  }
+
+  listTicketTransfers(ticketId: string): Promise<TicketTransfer[]> {
+    return this.api.get<TicketTransfer[]>(`/api/v1/tickets/${ticketId}/transfers`);
+  }
+
+  cancelTransfer(ticketId: string, transferId: string): Promise<TicketTransfer> {
+    return this.api.post<TicketTransfer>(`/api/v1/tickets/${ticketId}/transfers/${transferId}/cancel`);
+  }
+
+  previewTransfer(token: string): Promise<TransferPreview> {
+    return this.api.get<TransferPreview>(`/api/v1/transfers/${token}`);
+  }
+
+  acceptTransfer(token: string): Promise<TransferPreview> {
+    return this.api.post<TransferPreview>(`/api/v1/transfers/${token}/accept`);
+  }
+
+  listEventTransfers(eventId: string): Promise<EventTransfer[]> {
+    return this.api.get<EventTransfer[]>(`/api/v1/events/${eventId}/transfers`);
   }
 }
