@@ -8,6 +8,10 @@ export const routes: Routes = [
     loadComponent: () => import('./pages/login').then((m) => m.LoginPage),
   },
   {
+    path: 'transfer/:token',
+    loadComponent: () => import('./pages/transfer').then((m) => m.TransferPage),
+  },
+  {
     path: '',
     canActivate: [authGuard],
     loadComponent: () => import('./layout/shell').then((m) => m.Shell),

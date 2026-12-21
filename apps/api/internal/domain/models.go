@@ -261,3 +261,55 @@ type WebhookTicketInput struct {
 	ZoneCode    string
 	SeatLabel   *string
 }
+
+type TransferStatus string
+
+const (
+	TransferPending   TransferStatus = "pending"
+	TransferAccepted  TransferStatus = "accepted"
+	TransferCancelled TransferStatus = "cancelled"
+	TransferExpired   TransferStatus = "expired"
+)
+
+func (s TransferStatus) Valid() bool {
+	switch s {
+	case TransferPending, TransferAccepted, TransferCancelled, TransferExpired:
+		return true
+	default:
+		return false
+	}
+}
+
+type TicketTransfer struct {
+	ID                        uuid.UUID
+	TicketID                  uuid.UUID
+	FromUserID                *uuid.UUID
+	FromHolderName            string
+	FromHolderEmail           string
+	ToHolderName              string
+	ToEmail                   string
+	TokenHash                 string
+	Status                    TransferStatus
+	ExpiresAt                 time.Time
+	CreatedAt                 time.Time
+	AcceptedAt                *time.Time
+	AcceptedByUserID          *uuid.UUID
+	PreviousSecretFingerprint *string
+	NewSecretFingerprint      *string
+}
+
+type TransferPreview struct {
+	Transfer TicketTransfer
+	Ticket   Ticket
+	Event    Event
+	Zone     Zone
+}
+
+type EventTransferRow struct {
+	Transfer     TicketTransfer
+	TicketStatus TicketStatus
+	SeatLabel    *string
+	ZoneName     string
+	ZoneCode     string
+	ExternalRef  *string
+}
