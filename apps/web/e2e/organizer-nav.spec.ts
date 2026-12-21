@@ -4,9 +4,9 @@ import { loginAs } from './helpers';
 test('organización entra por la demo, recorre eventos, control y la paleta Cmd+K', async ({ page }) => {
   await loginAs(page, 'Lucía Méndez');
   await expect(page.getByRole('heading', { name: 'Eventos' })).toBeVisible();
-  await expect(page.getByText('Noche Sonora Madrid 2026')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Noche Sonora Madrid 2026' })).toBeVisible();
 
-  await page.getByRole('link', { name: 'Control', exact: true }).click();
+  await page.getByRole('link', { name: 'Sala de control', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Noche Sonora Madrid 2026|Control en directo/ })).toBeVisible();
   await expect(page.locator('.live-badge')).toBeVisible();
 

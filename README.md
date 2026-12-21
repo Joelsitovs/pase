@@ -122,7 +122,7 @@ Con `DEMO_MODE=true`, organización puede lanzar `POST /api/v1/events/{eventId}/
 
 ## Interfaz
 
-La sala de control arranca en modo oscuro, permite cambiar a claro y abre la paleta de comandos con `Cmd+K` / `Ctrl+K`.
+La sala de control arranca en modo claro monocromo, permite cambiar a un modo oscuro obsidiana y abre la paleta de comandos con `Cmd+K` / `Ctrl+K`. La navegación vive en un raíl lateral.
 
 - `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo
 - `/scanner` y `/scanner/:gateId`: escáner PWA con cola IndexedDB

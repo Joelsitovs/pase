@@ -1,9 +1,10 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
+import { EventChromeService } from '../core/event-chrome.service';
 import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
 import {
   ACCESS_RESULT_LABEL,
@@ -15,6 +16,7 @@ import {
   SecurityAlert,
   ZoneOccupancy,
 } from '../core/models';
+import { formatEs, formatOccupancy } from '../core/format';
 import { LiveCharts } from './live-charts';
 
 type FeedFilter = 'todos' | 'granted' | 'rechazos';
@@ -40,20 +42,52 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
     </section>
 
     @if (metrics(); as data) {
-      <div class="zone-cards">
-        @for (zone of data.zones; track zone.zone_id) {
-          <article class="zone-card" [attr.data-tone]="tone(zone)">
-            <header>
-              <span class="swatch" [style.background]="zone.color_hex"></span>
-              <strong>{{ zone.name }}</strong>
-            </header>
-            <p class="zone-count">{{ zone.current_inside }} / {{ zone.capacity }}</p>
-            <div class="meter">
-              <span [style.width.%]="Math.min(zone.percent, 100)"></span>
-            </div>
-            <small>{{ zone.percent.toFixed(1) }}% · {{ toneLabel(zone) }}</small>
-          </article>
-        }
+      <div class="kpi-strip">
+        <article class="kpi-card">
+          <small>Dentro ahora</small>
+          <div class="kpi-value">{{ formatEs(kpis().inside) }}</div>
+        </article>
+        <article class="kpi-card">
+          <small>Aforo total</small>
+          <div class="kpi-value">{{ formatEs(kpis().capacity) }}</div>
+        </article>
+        <article class="kpi-card">
+          <small>Concedidos</small>
+          <div class="kpi-value">{{ formatEs(kpis().granted) }}</div>
+        </article>
+        <article class="kpi-card">
+          <small>Rechazos</small>
+          <div class="kpi-value">{{ formatEs(kpis().rejected) }}</div>
+        </article>
+      </div>
+
+      <div class="table-wrap">
+        <table class="zone-table">
+          <thead>
+            <tr>
+              <th>Zona</th>
+              <th>Ocupación</th>
+              <th>Aforo</th>
+              <th>%</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (zone of data.zones; track zone.zone_id) {
+              <tr [attr.data-tone]="tone(zone)">
+                <td><strong>{{ zone.name }}</strong></td>
+                <td class="zone-row-meter">
+                  <div class="meter">
+                    <span [style.width.%]="Math.min(zone.percent, 100)"></span>
+                  </div>
+                </td>
+                <td class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</td>
+                <td class="percent-badge">{{ zone.percent.toFixed(1) }}%</td>
+                <td>{{ toneLabel(zone) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
       </div>
 
       <app-live-charts [metrics]="data" />
@@ -75,7 +109,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                   <strong>{{ resultLabel(log.result) }}</strong>
                   <small>{{ log.reason }}</small>
                 </div>
-                <small>{{ log.scannedAt | date: 'HH:mm:ss' }}</small>
+                <small class="feed-time">{{ log.scannedAt | date: 'HH:mm:ss' }}</small>
               </li>
             } @empty {
               <li class="muted">Aún no hay lecturas en este filtro.</li>
@@ -92,7 +126,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                   <strong>{{ alert.kind === 'cloning_attempt' ? 'Posible clonado' : 'Aforo alto' }}</strong>
                   <small>{{ alert.message }}</small>
                 </div>
-                <small>{{ alert.created_at | date: 'HH:mm:ss' }}</small>
+                <small class="feed-time">{{ alert.created_at | date: 'HH:mm:ss' }}</small>
               </li>
             } @empty {
               <li class="muted">Sin alertas activas.</li>
@@ -106,7 +140,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                   <strong>{{ gate.name }}</strong>
                   <small>{{ gate.granted }} concedidas · {{ gate.rejected }} rechazos</small>
                 </div>
-                <small>{{ gate.total }}</small>
+                <small class="feed-time">{{ formatEs(gate.total) }}</small>
               </li>
             }
           </ul>
@@ -117,15 +151,30 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
     }
   `,
 })
-export class ControlPage implements OnInit, OnDestroy {
+export class ControlPage implements OnDestroy {
   private readonly catalog = inject(CatalogService);
   private readonly route = inject(ActivatedRoute);
+  private readonly chrome = inject(EventChromeService);
 
   readonly event = signal<EventItem | null>(null);
   readonly metrics = signal<LiveMetrics | null>(null);
   readonly status = signal<StreamStatus>('connecting');
   readonly filter = signal<FeedFilter>('todos');
   readonly Math = Math;
+  readonly formatEs = formatEs;
+  readonly formatOccupancy = formatOccupancy;
+
+  readonly kpis = computed(() => {
+    const data = this.metrics();
+    const zones = data?.zones ?? [];
+    const timeline = data?.timeline ?? [];
+    return {
+      inside: zones.reduce((sum, zone) => sum + zone.current_inside, 0),
+      capacity: zones.reduce((sum, zone) => sum + zone.capacity, 0),
+      granted: timeline.reduce((sum, bucket) => sum + bucket.granted, 0),
+      rejected: timeline.reduce((sum, bucket) => sum + bucket.rejected, 0),
+    };
+  });
 
   private stream: LiveStreamHandle | null = null;
   private refreshTimer: number | null = null;
@@ -174,7 +223,14 @@ export class ControlPage implements OnInit, OnDestroy {
     return ACCESS_RESULT_LABEL[result] ?? REJECTION_LABEL[result] ?? result;
   }
 
-  async ngOnInit(): Promise<void> {
+  private routeSub = this.route.paramMap.subscribe(() => void this.bootstrap());
+
+  ngOnDestroy(): void {
+    this.routeSub.unsubscribe();
+    this.teardownStream();
+  }
+
+  private async bootstrap(): Promise<void> {
     try {
       const events = await this.catalog.listEvents();
       const wanted = this.route.snapshot.paramMap.get('id');
@@ -184,9 +240,11 @@ export class ControlPage implements OnInit, OnDestroy {
         events[0] ??
         null;
       this.event.set(current);
+      this.chrome.setContext('Sala de control', events, current?.id ?? '', true);
       if (!current) {
         return;
       }
+      this.teardownStream();
       await this.reloadMetrics(current.id);
       this.stream = connectLiveStream(
         current.id,
@@ -199,10 +257,12 @@ export class ControlPage implements OnInit, OnDestroy {
     }
   }
 
-  ngOnDestroy(): void {
+  private teardownStream(): void {
     this.stream?.close();
+    this.stream = null;
     if (this.refreshTimer !== null) {
       window.clearInterval(this.refreshTimer);
+      this.refreshTimer = null;
     }
   }
 

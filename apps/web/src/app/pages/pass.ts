@@ -35,7 +35,7 @@ const RING = 2 * Math.PI * 54;
     }
 
     @if (selected(); as ticket) {
-      <article class="wallet-pass" [class.light-pass]="themeLight()">
+      <article class="wallet-pass">
         <header class="wallet-head">
           <div>
             <p class="eyebrow">{{ ticket.event.city }} · {{ ticket.event.venueName }}</p>
@@ -128,10 +128,6 @@ export class PassPage implements OnInit, OnDestroy {
   private refreshTimer: number | null = null;
   private alive = true;
   private refreshing = false;
-
-  themeLight(): boolean {
-    return document.documentElement.classList.contains('light');
-  }
 
   statusLabel(ticket: TicketPass): string {
     return TICKET_STATUS_LABEL[ticket.status];
@@ -245,8 +241,8 @@ export class PassPage implements OnInit, OnDestroy {
   }
 
   private async renderQr(payload: string): Promise<void> {
-    const dark = this.themeLight() ? '#111827' : '#041016';
-    const light = this.themeLight() ? '#fffdf8' : '#f8fafc';
+    const dark = '#09090B';
+    const light = '#FFFFFF';
     const svg = await QRCode.toString(payload, {
       type: 'svg',
       margin: 1,

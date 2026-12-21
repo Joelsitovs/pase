@@ -32,12 +32,26 @@ export class LiveCharts {
   private palette() {
     const dark = this.theme.theme() === 'dark';
     return {
-      text: dark ? '#93a4bb' : '#57534e',
-      split: dark ? '#223049' : '#d6d0c4',
-      granted: dark ? '#22d3ee' : '#0f766e',
-      rejected: dark ? '#fb7185' : '#be123c',
-      inside: dark ? '#34d399' : '#047857',
-      capacity: dark ? '#334155' : '#d6d0c4',
+      text: dark ? '#a1a1aa' : '#52525b',
+      axis: dark ? '#71717a' : '#71717a',
+      split: dark ? '#18181b' : '#f4f4f5',
+      granted: dark ? '#fafafa' : '#09090b',
+      rejected: '#dc2626',
+      inside: dark ? '#fafafa' : '#09090b',
+      capacity: dark ? '#27272a' : '#e4e4e7',
+      tooltipBg: dark ? '#fafafa' : '#09090b',
+      tooltipText: dark ? '#09090b' : '#fafafa',
+      donut: dark
+        ? ['#fafafa', '#a1a1aa', '#71717a', '#ef4444', '#f59e0b']
+        : ['#09090b', '#52525b', '#a1a1aa', '#dc2626', '#d97706'],
+    };
+  }
+
+  private tooltip(colors: ReturnType<LiveCharts['palette']>) {
+    return {
+      backgroundColor: colors.tooltipBg,
+      borderWidth: 0,
+      textStyle: { color: colors.tooltipText, fontFamily: 'Geist, sans-serif', fontSize: 12 },
     };
   }
 
@@ -47,34 +61,52 @@ export class LiveCharts {
     const timeline = metrics?.timeline ?? [];
     return {
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis' },
-      legend: { data: ['Concedidos', 'Rechazos'], top: 0, textStyle: { color: colors.text } },
-      grid: { left: 40, right: 16, top: 42, bottom: 58 },
-      dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6 }],
+      tooltip: { trigger: 'axis', ...this.tooltip(colors) },
+      legend: { data: ['Concedidos', 'Rechazos'], top: 0, textStyle: { color: colors.text, fontFamily: 'Geist' } },
+      grid: { left: 36, right: 12, top: 36, bottom: 28 },
       xAxis: {
         type: 'category',
         data: timeline.map((item) =>
           new Date(item.bucket).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
         ),
-        axisLabel: { color: colors.text },
+        axisLabel: { color: colors.axis, fontFamily: 'Geist Mono', fontSize: 11 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { show: false },
       },
-      yAxis: { type: 'value', axisLabel: { color: colors.text }, splitLine: { lineStyle: { color: colors.split } } },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: colors.axis, fontFamily: 'Geist Mono', fontSize: 11 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+      },
       series: [
         {
           type: 'line',
           name: 'Concedidos',
           smooth: true,
-          areaStyle: { opacity: 0.18 },
+          showSymbol: false,
+          symbol: 'circle',
+          symbolSize: 6,
+          areaStyle: { opacity: 0.06, color: colors.granted },
           data: timeline.map((item) => item.granted),
           itemStyle: { color: colors.granted },
+          lineStyle: { width: 1.5, color: colors.granted },
+          emphasis: { scale: false },
         },
         {
           type: 'line',
           name: 'Rechazos',
           smooth: true,
-          areaStyle: { opacity: 0.12 },
+          showSymbol: false,
+          symbol: 'circle',
+          symbolSize: 6,
+          areaStyle: { opacity: 0.06, color: colors.rejected },
           data: timeline.map((item) => item.rejected),
           itemStyle: { color: colors.rejected },
+          lineStyle: { width: 1.5, color: colors.rejected },
+          emphasis: { scale: false },
         },
       ],
     };
@@ -85,30 +117,32 @@ export class LiveCharts {
     const colors = this.palette();
     return {
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis' },
-      legend: { data: ['Ocupación', 'Libre'], top: 0, textStyle: { color: colors.text } },
-      grid: { left: 110, right: 28, top: 42, bottom: 24 },
+      tooltip: { trigger: 'axis', ...this.tooltip(colors) },
+      legend: { show: false },
+      grid: { left: 100, right: 16, top: 12, bottom: 24 },
       xAxis: {
         type: 'value',
         max: 100,
-        axisLabel: { color: colors.text, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: colors.split } },
+        axisLabel: { color: colors.axis, formatter: '{value}%', fontFamily: 'Geist Mono', fontSize: 11 },
+        axisLine: { show: false },
+        splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
       },
-      yAxis: { type: 'category', data: zones.map((z) => z.name), axisLabel: { color: colors.text } },
+      yAxis: {
+        type: 'category',
+        data: zones.map((z) => z.name),
+        axisLabel: { color: colors.text, fontFamily: 'Geist', fontSize: 12 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+      },
       series: [
         {
           type: 'bar',
           name: 'Ocupación',
-          stack: 'occ',
           data: zones.map((z) => Number(z.percent.toFixed(1))),
+          barWidth: 8,
+          showBackground: true,
+          backgroundStyle: { color: colors.capacity },
           itemStyle: { color: colors.inside },
-        },
-        {
-          type: 'bar',
-          name: 'Libre',
-          stack: 'occ',
-          data: zones.map((z) => Number(Math.max(100 - z.percent, 0).toFixed(1))),
-          itemStyle: { color: colors.capacity },
         },
       ],
     };
@@ -127,13 +161,15 @@ export class LiveCharts {
     ];
     return {
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'item' },
+      tooltip: { trigger: 'item', ...this.tooltip(colors) },
+      color: colors.donut,
       series: [
         {
           type: 'pie',
-          radius: ['48%', '72%'],
+          radius: ['52%', '72%'],
           data: keys.map((key) => ({ name: REJECTION_LABEL[key] ?? key, value: rejections[key] ?? 0 })),
-          label: { color: colors.text },
+          label: { color: colors.text, fontFamily: 'Geist', fontSize: 12 },
+          itemStyle: { borderColor: 'transparent', borderWidth: 0 },
         },
       ],
     };

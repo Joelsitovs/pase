@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
 import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
 import { ringDashoffset, rotationState, serverOffsetMs } from '../core/qr-rotation';
+import { formatOccupancy } from '../core/format';
 import {
   ACCESS_RESULT_LABEL,
   EventItem,
@@ -41,7 +42,7 @@ interface GateResult {
     </section>
 
     <div class="demo-live-grid">
-      <section class="card demo-pane">
+      <section class="demo-pane">
         <p class="eyebrow">Pase móvil del asistente</p>
         @if (pass(); as ticket) {
           <article class="wallet-pass">
@@ -85,12 +86,12 @@ interface GateResult {
 
         <div class="demo-actions">
           <button type="button" class="primary-btn" [disabled]="busy()" (click)="scanLive()">Escanear QR vivo ahora</button>
-          <button type="button" class="ghost-btn" [disabled]="busy()" (click)="scanExpired()">Intentar colarse con captura caducada</button>
-          <button type="button" class="ghost-btn" [disabled]="busy()" (click)="scanRace()">Intentar doble entrada simultánea</button>
+          <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanExpired()">Intentar colarse con captura caducada</button>
+          <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanRace()">Intentar doble entrada simultánea</button>
         </div>
       </section>
 
-      <section class="card demo-pane">
+      <section class="demo-pane">
         <p class="eyebrow">Torno de puerta + aforo en vivo</p>
         <h2>{{ gate()?.name || 'Puerta Pista A' }}</h2>
         <p class="muted">{{ gate()?.zone?.name }} · validación atómica en Go y PostgreSQL</p>
@@ -110,8 +111,14 @@ interface GateResult {
         <div class="zone-cards compact">
           @for (zone of zones(); track zone.zone_id) {
             <article class="zone-card" [attr.data-tone]="tone(zone.percent)">
-              <strong>{{ zone.name }}</strong>
-              <p class="zone-count">{{ zone.current_inside }} / {{ zone.capacity }}</p>
+              <header>
+                <strong>{{ zone.name }}</strong>
+                <span class="percent-badge">{{ zone.percent.toFixed(1) }}%</span>
+              </header>
+              <p class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</p>
+              <div class="meter">
+                <span [style.width.%]="Math.min(zone.percent, 100)"></span>
+              </div>
             </article>
           }
         </div>
@@ -120,7 +127,7 @@ interface GateResult {
           <button type="button" class="primary-btn rush-btn" [disabled]="busy() || !demoEnabled()" (click)="simulateRush()">
             Simular avalancha en puerta (50 accesos)
           </button>
-          <button type="button" class="ghost-btn" [disabled]="busy() || !demoEnabled()" (click)="resetDemo()">Reiniciar demo</button>
+          <button type="button" class="secondary-btn" [disabled]="busy() || !demoEnabled()" (click)="resetDemo()">Reiniciar demo</button>
         </div>
         @if (rushNote()) {
           <p class="muted">{{ rushNote() }}</p>
@@ -134,7 +141,7 @@ interface GateResult {
                 <strong>{{ resultLabel(item.result) }}</strong>
                 <small>{{ item.reason }}</small>
               </div>
-              <small>{{ item.scannedAt | date: 'HH:mm:ss' }}</small>
+              <small class="feed-time">{{ item.scannedAt | date: 'HH:mm:ss' }}</small>
             </li>
           } @empty {
             <li class="muted">Todavía no hay lecturas en esta sesión.</li>
@@ -163,6 +170,8 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly status = signal<StreamStatus>('connecting');
   readonly rushNote = signal('');
   readonly payload = signal('');
+  readonly formatOccupancy = formatOccupancy;
+  readonly Math = Math;
 
   readonly zones = computed<ZoneOccupancy[]>(() => this.metrics()?.zones ?? []);
   readonly feed = computed(() =>
@@ -415,7 +424,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
         type: 'svg',
         margin: 1,
         width: 240,
-        color: { dark: '#041016', light: '#f8fafc' },
+        color: { dark: '#09090B', light: '#FFFFFF' },
         errorCorrectionLevel: 'M',
       });
       this.qrSvg.set(this.sanitizer.bypassSecurityTrustHtml(svg));
