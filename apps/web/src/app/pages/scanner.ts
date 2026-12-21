@@ -6,8 +6,9 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
-import { ACCESS_RESULT_LABEL, AccessAction, GateSnapshot, OfflineScanResult, ValidationResponse } from '../core/models';
+import { ACCESS_RESULT_LABEL, AccessAction, GateSnapshot, OfflineScanResult, ValidationResponse, gateIsPaused } from '../core/models';
 import { OfflineQueueStore, QueuedScan, newClientScanId } from '../core/offline-queue';
+import { connectLiveStream, LiveStreamHandle } from '../core/live-stream';
 
 interface Feedback {
   granted: boolean;
@@ -47,11 +48,18 @@ interface Feedback {
       }
     </div>
 
+    @if (paused()) {
+      <div class="pause-banner" role="status">
+        <strong>Puerta pausada por seguridad</strong>
+        <p>Sala de Control ha bloqueado las lecturas de esta puerta. Espera a que se reanude.</p>
+      </div>
+    }
+
     <section class="card">
       <div class="section-head">
         <h2>Puerta activa</h2>
         @if (gate(); as current) {
-          <span class="status" [attr.data-status]="current.status">{{ current.status === 'active' ? 'Activa' : 'Pausa' }}</span>
+          <span class="status" [attr.data-status]="paused() ? 'paused' : current.status">{{ paused() ? 'Pausada' : 'Activa' }}</span>
         }
       </div>
       <label>
@@ -68,7 +76,9 @@ interface Feedback {
             <strong>{{ current.name }}</strong>
             <small>{{ current.code }} · {{ current.zone.name }}</small>
           </div>
-          @if (current.zone.allowReentry) {
+          @if (paused()) {
+            <span class="reentry-badge muted-badge">Lecturas bloqueadas</span>
+          } @else if (current.zone.allowReentry) {
             <span class="reentry-badge">Reentrada permitida</span>
           } @else {
             <span class="reentry-badge muted-badge">Sin reentrada</span>
@@ -96,7 +106,7 @@ interface Feedback {
         } @else {
           <p class="muted">Si el navegador admite BarcodeDetector se usará de forma nativa.</p>
         }
-        <button type="button" class="ghost-btn" (click)="toggleCamera()">
+        <button type="button" class="ghost-btn" [disabled]="paused()" (click)="toggleCamera()">
           {{ cameraOn() ? 'Detener cámara' : 'Activar cámara' }}
         </button>
       </section>
@@ -111,7 +121,7 @@ interface Feedback {
           [(ngModel)]="manualPayload"
           placeholder="PASE1.…"
         ></textarea>
-        <button type="button" class="primary-btn" (click)="submitManual()">Validar código</button>
+        <button type="button" class="primary-btn" [disabled]="paused()" (click)="submitManual()">Validar código</button>
       </section>
     </div>
 
@@ -173,9 +183,12 @@ export class ScannerPage implements OnInit, OnDestroy {
   readonly beepEnabled = signal(false);
   readonly cameraOn = signal(false);
   readonly cameraError = signal('');
+  readonly paused = signal(false);
   manualPayload = '';
 
   private scanner: Html5Qrcode | null = null;
+  private stream: LiveStreamHandle | null = null;
+  private statusTimer: number | null = null;
   private lastScan = '';
   private lastScanAt = 0;
   private onlineHandler = () => this.onConnectivity(true);
@@ -194,6 +207,7 @@ export class ScannerPage implements OnInit, OnDestroy {
     window.addEventListener('offline', this.offlineHandler);
     await this.reloadGates();
     await this.refreshQueue();
+    this.watchGate();
     if (!this.offlineActive()) {
       await this.syncPending();
     }
@@ -202,6 +216,10 @@ export class ScannerPage implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     window.removeEventListener('online', this.onlineHandler);
     window.removeEventListener('offline', this.offlineHandler);
+    this.stream?.close();
+    if (this.statusTimer !== null) {
+      window.clearInterval(this.statusTimer);
+    }
     void this.stopCamera();
   }
 
@@ -222,6 +240,8 @@ export class ScannerPage implements OnInit, OnDestroy {
     const found = this.gates().find((item) => item.id === id) ?? null;
     this.gate.set(found);
     this.action.set('entry');
+    this.syncPaused();
+    this.watchGate();
     await this.refreshQueue();
   }
 
@@ -246,14 +266,14 @@ export class ScannerPage implements OnInit, OnDestroy {
     try {
       const gates = await this.catalog.listVisibleGates();
       this.gates.set(gates);
-      const wanted = this.route.snapshot.paramMap.get('gateId');
+      const wanted = this.route.snapshot.paramMap.get('gateId') ?? this.gate()?.id;
       const current =
         gates.find((item) => item.id === wanted) ??
-        gates.find((item) => item.status === 'active' && item.zone.allowReentry) ??
-        gates.find((item) => item.status === 'active') ??
+        gates.find((item) => item.zone.allowReentry) ??
         gates[0] ??
         null;
       this.gate.set(current);
+      this.syncPaused();
       if (current && current.id !== wanted) {
         await this.router.navigate(['/scanner', current.id], { replaceUrl: true });
       }
@@ -272,6 +292,14 @@ export class ScannerPage implements OnInit, OnDestroy {
     const gate = this.gate();
     if (!gate) {
       toast.error('Selecciona una puerta activa');
+      return;
+    }
+    if (this.paused() || gateIsPaused(gate)) {
+      this.showFeedback({
+        granted: false,
+        title: 'ACCESO DENEGADO',
+        reason: 'Puerta pausada por seguridad',
+      });
       return;
     }
     const action = gate.zone.allowReentry ? this.action() : 'entry';
@@ -384,6 +412,39 @@ export class ScannerPage implements OnInit, OnDestroy {
     this.browserOffline.set(!online);
     if (online && !this.forcedOffline()) {
       void this.syncPending();
+    }
+  }
+
+  private watchGate(): void {
+    const gate = this.gate();
+    this.stream?.close();
+    this.stream = null;
+    if (this.statusTimer !== null) {
+      window.clearInterval(this.statusTimer);
+    }
+    if (!gate) {
+      return;
+    }
+    this.stream = connectLiveStream(
+      gate.eventId,
+      (event) => {
+        if (event.type === 'gate_status_changed') {
+          const gateId = String(event.payload['gateId'] ?? event.payload['gate_id'] ?? event.payload['id'] ?? '');
+          if (!gateId || gateId === this.gate()?.id) {
+            void this.reloadGates();
+          }
+        }
+      },
+      () => undefined,
+    );
+    this.statusTimer = window.setInterval(() => void this.reloadGates(), 4000);
+  }
+
+  private syncPaused(): void {
+    const paused = gateIsPaused(this.gate());
+    this.paused.set(paused);
+    if (paused && this.cameraOn()) {
+      void this.stopCamera();
     }
   }
 

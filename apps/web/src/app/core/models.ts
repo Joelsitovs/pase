@@ -43,7 +43,14 @@ export interface Gate {
   name: string;
   code: string;
   status: GateStatus;
+  isPaused?: boolean;
+  pausedReason?: string | null;
+  pausedAt?: string | null;
   createdAt: string;
+}
+
+export function gateIsPaused(gate: Pick<Gate, 'status' | 'isPaused'> | null | undefined): boolean {
+  return !!gate && (gate.isPaused === true || gate.status === 'paused');
 }
 
 export interface Ticket {
@@ -125,6 +132,7 @@ export const ACCESS_RESULT_LABEL: Record<string, string> = {
   rejected_revoked: 'Entrada revocada',
   rejected_capacity_full: 'Aforo completo',
   rejected_invalid_qr: 'QR inválido',
+  rejected_gate_paused: 'Puerta pausada',
 };
 
 export interface SearchCatalog {
@@ -210,10 +218,69 @@ export interface RushSummary {
 }
 
 export interface LiveStreamEvent {
-  type: 'access_validated' | 'capacity_updated' | 'security_alert' | 'heartbeat' | string;
+  type:
+    | 'access_validated'
+    | 'capacity_updated'
+    | 'security_alert'
+    | 'alert_created'
+    | 'alert_updated'
+    | 'alert_resolved'
+    | 'gate_status_changed'
+    | 'ticket_revoked'
+    | 'heartbeat'
+    | string;
   event_id: string;
   timestamp: string;
   payload: Record<string, unknown>;
+}
+
+export type FraudAlertType = 'repeated_expired_qr' | 'repeated_duplicate_attempt' | 'gate_rejection_burst';
+export type FraudAlertSeverity = 'medium' | 'high';
+export type FraudAlertStatus = 'open' | 'resolved';
+
+export interface FraudAlert {
+  id: string;
+  eventId: string;
+  ticketId: string | null;
+  gateId: string | null;
+  alertType: FraudAlertType | string;
+  severity: FraudAlertSeverity | string;
+  title: string;
+  description: string;
+  occurrences: number;
+  status: FraudAlertStatus | string;
+  actionTaken: string | null;
+  createdAt: string;
+  updatedAt: string;
+  resolvedAt: string | null;
+  resolvedByUserId: string | null;
+}
+
+export const FRAUD_ALERT_LABEL: Record<string, string> = {
+  repeated_expired_qr: 'QR caducado repetido',
+  repeated_duplicate_attempt: 'Intento duplicado repetido',
+  gate_rejection_burst: 'Ráfaga de rechazos en puerta',
+};
+
+export function normalizeFraudAlert(raw: Record<string, unknown> | FraudAlert): FraudAlert {
+  const item = raw as Record<string, unknown>;
+  return {
+    id: String(item['id'] ?? ''),
+    eventId: String(item['eventId'] ?? item['event_id'] ?? ''),
+    ticketId: (item['ticketId'] ?? item['ticket_id'] ?? null) as string | null,
+    gateId: (item['gateId'] ?? item['gate_id'] ?? null) as string | null,
+    alertType: String(item['alertType'] ?? item['alert_type'] ?? item['kind'] ?? ''),
+    severity: String(item['severity'] ?? 'medium'),
+    title: String(item['title'] ?? FRAUD_ALERT_LABEL[String(item['alertType'] ?? item['kind'] ?? '')] ?? 'Alerta de seguridad'),
+    description: String(item['description'] ?? item['message'] ?? ''),
+    occurrences: Number(item['occurrences'] ?? 1),
+    status: String(item['status'] ?? 'open'),
+    actionTaken: (item['actionTaken'] ?? item['action_taken'] ?? null) as string | null,
+    createdAt: String(item['createdAt'] ?? item['created_at'] ?? ''),
+    updatedAt: String(item['updatedAt'] ?? item['updated_at'] ?? item['createdAt'] ?? item['created_at'] ?? ''),
+    resolvedAt: (item['resolvedAt'] ?? item['resolved_at'] ?? null) as string | null,
+    resolvedByUserId: (item['resolvedByUserId'] ?? item['resolved_by_user_id'] ?? null) as string | null,
+  };
 }
 
 export const REJECTION_LABEL: Record<string, string> = {
@@ -223,6 +290,7 @@ export const REJECTION_LABEL: Record<string, string> = {
   rejected_revoked: 'Revocado',
   rejected_invalid_qr: 'QR inválido',
   rejected_capacity_full: 'Aforo completo',
+  rejected_gate_paused: 'Puerta pausada',
 };
 
 export interface AuditRow {

@@ -1,8 +1,10 @@
 package httpinfra
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -53,6 +55,25 @@ func writeError(w http.ResponseWriter, err error) {
 
 func decodeJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return domain.ErrInvalidInput
+	}
+	return nil
+}
+
+func decodeOptionalJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return nil
+	}
+	buf, err := io.ReadAll(r.Body)
+	if err != nil {
+		return domain.ErrInvalidInput
+	}
+	if len(bytes.TrimSpace(buf)) == 0 {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(buf))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return domain.ErrInvalidInput
@@ -118,17 +139,50 @@ func toZoneDTO(z domain.Zone) zoneDTO {
 }
 
 type gateDTO struct {
-	ID        uuid.UUID         `json:"id"`
-	EventID   uuid.UUID         `json:"eventId"`
-	ZoneID    uuid.UUID         `json:"zoneId"`
-	Name      string            `json:"name"`
-	Code      string            `json:"code"`
-	Status    domain.GateStatus `json:"status"`
-	CreatedAt time.Time         `json:"createdAt"`
+	ID           uuid.UUID         `json:"id"`
+	EventID      uuid.UUID         `json:"eventId"`
+	ZoneID       uuid.UUID         `json:"zoneId"`
+	Name         string            `json:"name"`
+	Code         string            `json:"code"`
+	Status       domain.GateStatus `json:"status"`
+	IsPaused     bool              `json:"isPaused"`
+	PausedReason *string           `json:"pausedReason"`
+	PausedAt     *time.Time        `json:"pausedAt"`
+	CreatedAt    time.Time         `json:"createdAt"`
 }
 
 func toGateDTO(g domain.Gate) gateDTO {
-	return gateDTO{ID: g.ID, EventID: g.EventID, ZoneID: g.ZoneID, Name: g.Name, Code: g.Code, Status: g.Status, CreatedAt: g.CreatedAt}
+	return gateDTO{
+		ID: g.ID, EventID: g.EventID, ZoneID: g.ZoneID, Name: g.Name, Code: g.Code, Status: g.Status,
+		IsPaused: g.Paused(), PausedReason: g.PausedReason, PausedAt: g.PausedAt, CreatedAt: g.CreatedAt,
+	}
+}
+
+type securityAlertDTO struct {
+	ID               uuid.UUID            `json:"id"`
+	EventID          uuid.UUID            `json:"eventId"`
+	TicketID         *uuid.UUID           `json:"ticketId"`
+	GateID           *uuid.UUID           `json:"gateId"`
+	AlertType        domain.AlertType     `json:"alertType"`
+	Severity         domain.AlertSeverity `json:"severity"`
+	Title            string               `json:"title"`
+	Description      string               `json:"description"`
+	Occurrences      int                  `json:"occurrences"`
+	Status           domain.AlertStatus   `json:"status"`
+	ActionTaken      *string              `json:"actionTaken"`
+	CreatedAt        time.Time            `json:"createdAt"`
+	UpdatedAt        time.Time            `json:"updatedAt"`
+	ResolvedAt       *time.Time           `json:"resolvedAt"`
+	ResolvedByUserID *uuid.UUID           `json:"resolvedByUserId"`
+}
+
+func toSecurityAlertDTO(a domain.SecurityAlertRecord) securityAlertDTO {
+	return securityAlertDTO{
+		ID: a.ID, EventID: a.EventID, TicketID: a.TicketID, GateID: a.GateID, AlertType: a.AlertType,
+		Severity: a.Severity, Title: a.Title, Description: a.Description, Occurrences: a.Occurrences,
+		Status: a.Status, ActionTaken: a.ActionTaken, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		ResolvedAt: a.ResolvedAt, ResolvedByUserID: a.ResolvedByUserID,
+	}
 }
 
 type ticketDTO struct {

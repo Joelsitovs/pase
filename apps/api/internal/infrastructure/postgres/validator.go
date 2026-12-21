@@ -65,7 +65,7 @@ func (v *Validator) SyncOffline(ctx context.Context, gateID uuid.UUID, operatorI
 	if err != nil {
 		return nil, err
 	}
-	if gate.Status != domain.GateActive {
+	if gate.Paused() {
 		return nil, domain.ErrGatePaused
 	}
 
@@ -148,13 +148,12 @@ func (v *Validator) validateInTx(
 	if err != nil {
 		return domain.ValidationOutcome{}, err
 	}
-	if gate.Status != domain.GateActive {
-		return domain.ValidationOutcome{}, domain.ErrGatePaused
-	}
-
 	fallback := domain.ActionEntry
 	if requested.Valid() {
 		fallback = requested
+	}
+	if gate.Paused() {
+		return v.finish(ctx, tx, gate, operatorID, nil, fallback, domain.ResultRejectedGatePaused, domain.GatePausedReason, now)
 	}
 
 	parsed, parseErr := crypto.ParsePayload(payload)

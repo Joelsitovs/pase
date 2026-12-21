@@ -46,9 +46,6 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, domain.ErrNotFound)
 		return
 	}
-	if _, ok := s.requireOps(w, r); !ok {
-		return
-	}
 	id, err := parseUUIDParam(chi.URLParam(r, "eventID"))
 	if err != nil {
 		writeError(w, err)

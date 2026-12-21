@@ -85,7 +85,10 @@ const (
 	ResultRejectedRevoked      AccessResult = "rejected_revoked"
 	ResultRejectedInvalidQR    AccessResult = "rejected_invalid_qr"
 	ResultRejectedCapacityFull AccessResult = "rejected_capacity_full"
+	ResultRejectedGatePaused   AccessResult = "rejected_gate_paused"
 )
+
+const GatePausedReason = "Puerta pausada por seguridad desde Sala de Control."
 
 type User struct {
 	ID           uuid.UUID
@@ -129,13 +132,20 @@ type Zone struct {
 }
 
 type Gate struct {
-	ID        uuid.UUID
-	EventID   uuid.UUID
-	ZoneID    uuid.UUID
-	Name      string
-	Code      string
-	Status    GateStatus
-	CreatedAt time.Time
+	ID           uuid.UUID
+	EventID      uuid.UUID
+	ZoneID       uuid.UUID
+	Name         string
+	Code         string
+	Status       GateStatus
+	IsPaused     bool
+	PausedReason *string
+	PausedAt     *time.Time
+	CreatedAt    time.Time
+}
+
+func (g Gate) Paused() bool {
+	return g.IsPaused || g.Status == GatePaused
 }
 
 type Ticket struct {
@@ -312,4 +322,53 @@ type EventTransferRow struct {
 	ZoneName     string
 	ZoneCode     string
 	ExternalRef  *string
+}
+
+type AlertType string
+
+const (
+	AlertRepeatedExpiredQR        AlertType = "repeated_expired_qr"
+	AlertRepeatedDuplicateAttempt AlertType = "repeated_duplicate_attempt"
+	AlertGateRejectionBurst       AlertType = "gate_rejection_burst"
+)
+
+func (t AlertType) Valid() bool {
+	switch t {
+	case AlertRepeatedExpiredQR, AlertRepeatedDuplicateAttempt, AlertGateRejectionBurst:
+		return true
+	default:
+		return false
+	}
+}
+
+type AlertSeverity string
+
+const (
+	AlertSeverityMedium AlertSeverity = "medium"
+	AlertSeverityHigh   AlertSeverity = "high"
+)
+
+type AlertStatus string
+
+const (
+	AlertOpen     AlertStatus = "open"
+	AlertResolved AlertStatus = "resolved"
+)
+
+type SecurityAlertRecord struct {
+	ID               uuid.UUID
+	EventID          uuid.UUID
+	TicketID         *uuid.UUID
+	GateID           *uuid.UUID
+	AlertType        AlertType
+	Severity         AlertSeverity
+	Title            string
+	Description      string
+	Occurrences      int
+	Status           AlertStatus
+	ActionTaken      *string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	ResolvedAt       *time.Time
+	ResolvedByUserID *uuid.UUID
 }
