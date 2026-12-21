@@ -579,7 +579,11 @@ func (s *CatalogService) normalizeGate(ctx context.Context, eventID uuid.UUID, i
 	if zone.EventID != eventID {
 		return domain.Gate{}, domain.ErrInvalidInput
 	}
-	return domain.Gate{ZoneID: in.ZoneID, Name: name, Code: code, Status: status}, nil
+	gate := domain.Gate{ZoneID: in.ZoneID, Name: name, Code: code, Status: status}
+	if status == domain.GatePaused {
+		gate.IsPaused = true
+	}
+	return gate, nil
 }
 
 func trimPtr(v *string) *string {

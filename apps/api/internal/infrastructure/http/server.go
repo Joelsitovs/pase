@@ -34,6 +34,7 @@ type Server struct {
 	webhooks  *application.WebhookService
 	audit     *application.AuditService
 	transfers *application.TransferService
+	security  *application.SecurityService
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
@@ -54,6 +55,11 @@ func (s *Server) WithIntegrations(webhooks *application.WebhookService, audit *a
 
 func (s *Server) WithTransfers(transfers *application.TransferService) *Server {
 	s.transfers = transfers
+	return s
+}
+
+func (s *Server) WithSecurity(security *application.SecurityService) *Server {
+	s.security = security
 	return s
 }
 
@@ -99,6 +105,8 @@ func (s *Server) Handler() http.Handler {
 			r.Delete("/gates/{gateID}", s.deleteGate)
 			r.Post("/gates/{gateID}/validate", s.validateGate)
 			r.Post("/gates/{gateID}/sync-offline", s.syncOffline)
+			r.Post("/gates/{gateID}/pause", s.pauseGate)
+			r.Post("/gates/{gateID}/resume", s.resumeGate)
 
 			r.Get("/tickets/mine", s.listMyTickets)
 			r.Get("/events/{eventID}/tickets", s.listTickets)
@@ -110,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tickets/{ticketID}/transfers", s.listTicketTransfers)
 			r.Post("/tickets/{ticketID}/transfers/{transferID}/cancel", s.cancelTransfer)
 
+			r.Get("/events/{eventID}/alerts", s.listAlerts)
+			r.Post("/events/{eventID}/alerts/{alertID}/resolve", s.resolveAlert)
 			r.Get("/events/{eventID}/access-logs", s.listAccessLogs)
 			r.Get("/events/{eventID}/transfers", s.listEventTransfers)
 			r.Get("/events/{eventID}/audit", s.listAudit)
@@ -517,6 +527,9 @@ func (s *Server) validateGate(w http.ResponseWriter, r *http.Request) {
 	if s.live != nil {
 		s.live.AfterValidation(r.Context(), outcome)
 	}
+	if s.security != nil {
+		s.security.AfterValidation(r.Context(), outcome)
+	}
 	resp := map[string]any{
 		"result": outcome.Result,
 		"action": outcome.Action,
@@ -578,10 +591,16 @@ func (s *Server) syncOffline(w http.ResponseWriter, r *http.Request) {
 		}
 		if item.Log != nil {
 			row["log"] = toAccessLogDTO(*item.Log)
-			if s.live != nil && item.Status == domain.OfflineReconciled {
-				s.live.AfterValidation(r.Context(), domain.ValidationOutcome{
+			if item.Status == domain.OfflineReconciled {
+				outcome := domain.ValidationOutcome{
 					Result: item.Result, Action: item.Action, Reason: item.Reason, Ticket: item.Ticket, Log: *item.Log,
-				})
+				}
+				if s.live != nil {
+					s.live.AfterValidation(r.Context(), outcome)
+				}
+				if s.security != nil {
+					s.security.AfterValidation(r.Context(), outcome)
+				}
 			}
 		}
 		out = append(out, row)
@@ -698,6 +717,9 @@ func (s *Server) revokeTicket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if s.security != nil {
+		s.security.AfterRevoke(r.Context(), userFrom(r), ticket)
 	}
 	writeJSON(w, http.StatusOK, toTicketDTO(ticket))
 }

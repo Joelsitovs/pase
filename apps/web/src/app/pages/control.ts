@@ -3,6 +3,7 @@ import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
+import { AuthService } from '../core/auth.service';
 import { CatalogService } from '../core/catalog.service';
 import { EventChromeService } from '../core/event-chrome.service';
 import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
@@ -10,10 +11,13 @@ import {
   ACCESS_RESULT_LABEL,
   AccessLog,
   EventItem,
+  FRAUD_ALERT_LABEL,
+  FraudAlert,
+  Gate,
   LiveMetrics,
+  gateIsPaused,
   occupancyTone,
   REJECTION_LABEL,
-  SecurityAlert,
   ZoneOccupancy,
 } from '../core/models';
 import { formatEs, formatOccupancy } from '../core/format';
@@ -60,6 +64,83 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
           <div class="kpi-value">{{ formatEs(kpis().rejected) }}</div>
         </article>
       </div>
+
+      <section class="live-block">
+        <div class="section-head">
+          <h2>Alertas de seguridad en directo</h2>
+          <small class="muted">{{ openAlerts().length === 1 ? '1 abierta' : openAlerts().length + ' abiertas' }}</small>
+        </div>
+        <ul class="stack-list alert-list">
+          @for (alert of alerts(); track alert.id) {
+            <li class="alert-row" [attr.data-severity]="alert.severity" [attr.data-status]="alert.status">
+              <span class="severity-dot" [attr.data-severity]="alert.severity" [attr.aria-label]="severityLabel(alert.severity)"></span>
+              <div class="alert-copy">
+                <strong>{{ alert.title || alertLabel(alert.alertType) }}</strong>
+                <small>{{ alert.description }}</small>
+                <small class="tabular">{{ severityLabel(alert.severity) }} · {{ alert.occurrences }} lecturas · {{ alert.status === 'open' ? 'Abierta' : 'Resuelta' }}</small>
+              </div>
+              <small class="feed-time">{{ alert.updatedAt || alert.createdAt | date: 'HH:mm:ss' }}</small>
+              @if (auth.isOrganizer() && alert.status === 'open') {
+                <div class="alert-actions">
+                  @if (alert.ticketId) {
+                    <button type="button" class="ghost-btn danger" [disabled]="busy()" (click)="revokeFromAlert(alert)">Revocar billete</button>
+                  }
+                  @if (alert.gateId) {
+                    @if (isGatePaused(alert.gateId)) {
+                      <button type="button" class="ghost-btn" [disabled]="busy()" (click)="resumeGate(alert.gateId)">Reanudar puerta</button>
+                    } @else {
+                      <button type="button" class="ghost-btn" [disabled]="busy()" (click)="pauseGate(alert.gateId)">Pausar puerta</button>
+                    }
+                  }
+                  <button type="button" class="ghost-btn" [disabled]="busy()" (click)="resolveAlert(alert)">Marcar resuelta</button>
+                </div>
+              }
+            </li>
+          } @empty {
+            <li class="muted">Sin alertas de fraude activas.</li>
+          }
+        </ul>
+      </section>
+
+      <section class="live-block">
+        <div class="section-head">
+          <h2>Estado de puertas</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="zone-table gate-strip">
+            <thead>
+              <tr>
+                <th>Puerta</th>
+                <th>Código</th>
+                <th>Estado</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (gate of gates(); track gate.id) {
+                <tr>
+                  <td><strong>{{ gate.name }}</strong></td>
+                  <td class="mono">{{ gate.code }}</td>
+                  <td>
+                    <span class="status" [attr.data-status]="gateIsPaused(gate) ? 'paused' : 'active'">
+                      {{ gateIsPaused(gate) ? 'Pausada' : 'Activa' }}
+                    </span>
+                  </td>
+                  <td>
+                    @if (auth.isOrganizer()) {
+                      @if (gateIsPaused(gate)) {
+                        <button type="button" class="ghost-btn" [disabled]="busy()" (click)="resumeGate(gate.id)">Reanudar puerta</button>
+                      } @else {
+                        <button type="button" class="ghost-btn" [disabled]="busy()" (click)="pauseGate(gate.id)">Pausar puerta</button>
+                      }
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <div class="table-wrap">
         <table class="zone-table">
@@ -118,9 +199,9 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
         </section>
 
         <section class="card">
-          <h2>Alertas de seguridad</h2>
+          <h2>Alertas de aforo</h2>
           <ul class="stack-list">
-            @for (alert of data.alerts; track alert.id) {
+            @for (alert of capacityAlerts(); track alert.id) {
               <li>
                 <div>
                   <strong>{{ alert.kind === 'cloning_attempt' ? 'Posible clonado' : 'Aforo alto' }}</strong>
@@ -129,7 +210,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                 <small class="feed-time">{{ alert.created_at | date: 'HH:mm:ss' }}</small>
               </li>
             } @empty {
-              <li class="muted">Sin alertas activas.</li>
+              <li class="muted">Sin alertas de aforo.</li>
             }
           </ul>
           <h3 class="subhead">Rendimiento por puerta</h3>
@@ -155,14 +236,22 @@ export class ControlPage implements OnDestroy {
   private readonly catalog = inject(CatalogService);
   private readonly route = inject(ActivatedRoute);
   private readonly chrome = inject(EventChromeService);
+  readonly auth = inject(AuthService);
 
   readonly event = signal<EventItem | null>(null);
   readonly metrics = signal<LiveMetrics | null>(null);
+  readonly alerts = signal<FraudAlert[]>([]);
+  readonly gates = signal<Gate[]>([]);
   readonly status = signal<StreamStatus>('connecting');
   readonly filter = signal<FeedFilter>('todos');
+  readonly busy = signal(false);
   readonly Math = Math;
   readonly formatEs = formatEs;
   readonly formatOccupancy = formatOccupancy;
+  readonly gateIsPaused = gateIsPaused;
+
+  readonly openAlerts = computed(() => this.alerts().filter((alert) => alert.status === 'open'));
+  readonly capacityAlerts = computed(() => (this.metrics()?.alerts ?? []).filter((alert) => alert.kind === 'capacity_high'));
 
   readonly kpis = computed(() => {
     const data = this.metrics();
@@ -223,6 +312,86 @@ export class ControlPage implements OnDestroy {
     return ACCESS_RESULT_LABEL[result] ?? REJECTION_LABEL[result] ?? result;
   }
 
+  alertLabel(kind: string): string {
+    return FRAUD_ALERT_LABEL[kind] ?? kind;
+  }
+
+  severityLabel(severity: string): string {
+    return severity === 'high' ? 'Alta' : 'Media';
+  }
+
+  isGatePaused(gateId: string | null): boolean {
+    if (!gateId) {
+      return false;
+    }
+    return gateIsPaused(this.gates().find((gate) => gate.id === gateId));
+  }
+
+  async revokeFromAlert(alert: FraudAlert): Promise<void> {
+    if (!alert.ticketId) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.revokeTicket(alert.ticketId);
+      toast.success('Billete revocado. El acceso queda bloqueado.');
+      await this.reloadSecurity();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async pauseGate(gateId: string | null): Promise<void> {
+    if (!gateId) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.pauseGate(gateId, 'Puerta pausada por seguridad desde Sala de Control.');
+      toast.message('Puerta pausada por seguridad');
+      await this.reloadSecurity();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async resumeGate(gateId: string | null): Promise<void> {
+    if (!gateId) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.resumeGate(gateId);
+      toast.success('Puerta reanudada');
+      await this.reloadSecurity();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async resolveAlert(alert: FraudAlert): Promise<void> {
+    const eventId = this.event()?.id;
+    if (!eventId) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.resolveAlert(eventId, alert.id, 'Marcada como resuelta desde Sala de Control.');
+      toast.success('Alerta marcada como resuelta');
+      await this.reloadSecurity();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   private routeSub = this.route.paramMap.subscribe(() => void this.bootstrap());
 
   ngOnDestroy(): void {
@@ -246,12 +415,16 @@ export class ControlPage implements OnDestroy {
       }
       this.teardownStream();
       await this.reloadMetrics(current.id);
+      await this.reloadSecurity();
       this.stream = connectLiveStream(
         current.id,
         (event) => this.onStream(event.type, event.payload),
         (status) => this.status.set(status),
       );
-      this.refreshTimer = window.setInterval(() => void this.reloadMetrics(current.id), 8000);
+      this.refreshTimer = window.setInterval(() => {
+        void this.reloadMetrics(current.id);
+        void this.reloadSecurity();
+      }, 8000);
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
@@ -267,13 +440,13 @@ export class ControlPage implements OnDestroy {
   }
 
   private onStream(type: string, payload: Record<string, unknown>): void {
-    if (type === 'security_alert') {
-      const alert = payload as unknown as SecurityAlert;
-      toast.warning(alert.message || 'Alerta de seguridad');
+    if (type === 'security_alert' || type === 'alert_created' || type === 'alert_updated') {
+      toast.warning(String(payload['title'] ?? payload['message'] ?? 'Alerta de seguridad'));
     }
     const eventId = this.event()?.id;
     if (eventId && type !== 'heartbeat') {
       void this.reloadMetrics(eventId);
+      void this.reloadSecurity();
     }
   }
 
@@ -284,6 +457,20 @@ export class ControlPage implements OnDestroy {
         ...metrics,
         recent_scans: (metrics.recent_scans ?? []).map((log) => this.normalizeLog(log)),
       });
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  private async reloadSecurity(): Promise<void> {
+    const eventId = this.event()?.id;
+    if (!eventId) {
+      return;
+    }
+    try {
+      const [alerts, gates] = await Promise.all([this.catalog.listAlerts(eventId), this.catalog.listGates(eventId)]);
+      this.alerts.set(alerts);
+      this.gates.set(gates);
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }

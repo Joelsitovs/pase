@@ -11,11 +11,14 @@ import { formatOccupancy } from '../core/format';
 import {
   ACCESS_RESULT_LABEL,
   EventItem,
+  FRAUD_ALERT_LABEL,
+  FraudAlert,
   GateSnapshot,
   LiveMetrics,
   TicketPass,
   ValidationResponse,
   ZoneOccupancy,
+  gateIsPaused,
 } from '../core/models';
 
 const RING = 2 * Math.PI * 54;
@@ -51,7 +54,7 @@ interface GateResult {
                 <p class="eyebrow">{{ ticket.event.city }} · {{ ticket.event.venueName }}</p>
                 <h2>{{ ticket.event.name }}</h2>
               </div>
-              <span class="status" [attr.data-status]="ticket.status">{{ ticket.status === 'checked_in' ? 'Dentro' : 'Válido' }}</span>
+              <span class="status" [attr.data-status]="ticket.status">{{ ticket.status === 'revoked' ? 'Revocado' : ticket.status === 'checked_in' ? 'Dentro' : 'Válido' }}</span>
             </header>
             <dl class="wallet-meta">
               <div>
@@ -63,6 +66,12 @@ interface GateResult {
                 <dd>{{ ticket.zone.name }}</dd>
               </div>
             </dl>
+            @if (pass()?.status === 'revoked') {
+              <div class="revoked-notice" role="status">
+                <strong>Entrada revocada — acceso bloqueado</strong>
+                <p>El QR de este pase ya no concede acceso.</p>
+              </div>
+            } @else {
             <div class="wallet-qr">
               <div class="countdown-ring" aria-hidden="true">
                 <svg viewBox="0 0 120 120">
@@ -81,6 +90,7 @@ interface GateResult {
               <div class="qr-frame" [innerHTML]="qrSvg()"></div>
             </div>
             <p class="freshness-badge">Código dinámico activo · Anti-captura</p>
+            }
           </article>
         }
 
@@ -99,6 +109,12 @@ interface GateResult {
         <p class="eyebrow">Torno de puerta + aforo en vivo</p>
         <h2>{{ gate()?.name || 'Puerta Pista A' }}</h2>
         <p class="muted">{{ gate()?.zone?.name }} · validación atómica en Go y PostgreSQL</p>
+        @if (gatePaused()) {
+          <div class="pause-banner" role="status">
+            <strong>Puerta pausada por seguridad</strong>
+            <p>Las lecturas de este torno quedan bloqueadas hasta reanudar la puerta.</p>
+          </div>
+        }
 
         @if (result(); as banner) {
           <div class="gate-result" [class.granted]="banner.granted" [class.denied]="!banner.granted">
@@ -136,6 +152,34 @@ interface GateResult {
         @if (rushNote()) {
           <p class="muted">{{ rushNote() }}</p>
         }
+
+        <h3 class="subhead">Alertas de seguridad en directo</h3>
+        <ul class="stack-list alert-list">
+          @for (alert of openAlerts(); track alert.id) {
+            <li class="alert-row" [attr.data-severity]="alert.severity">
+              <span class="severity-dot" [attr.data-severity]="alert.severity"></span>
+              <div class="alert-copy">
+                <strong>{{ alert.title || alertLabel(alert.alertType) }}</strong>
+                <small>{{ alert.description }}</small>
+                <small class="tabular">{{ alert.severity === 'high' ? 'Alta' : 'Media' }} · {{ alert.occurrences }} lecturas</small>
+              </div>
+              <div class="alert-actions">
+                @if (alert.ticketId) {
+                  <button type="button" class="ghost-btn danger" [disabled]="busy()" (click)="revokeFromAlert(alert)">Revocar billete</button>
+                }
+                @if (alert.gateId) {
+                  @if (gatePaused()) {
+                    <button type="button" class="ghost-btn" [disabled]="busy()" (click)="resumeCurrentGate()">Reanudar puerta</button>
+                  } @else {
+                    <button type="button" class="ghost-btn" [disabled]="busy()" (click)="pauseFromAlert(alert)">Pausar puerta</button>
+                  }
+                }
+              </div>
+            </li>
+          } @empty {
+            <li class="muted">Pulsa dos veces «Intentar colarse con captura caducada» para disparar una alerta.</li>
+          }
+        </ul>
 
         <h3 class="subhead">Últimas lecturas</h3>
         <ul class="stack-list live-feed">
@@ -175,8 +219,11 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly rushNote = signal('');
   readonly transferNote = signal('');
   readonly payload = signal('');
+  readonly alerts = signal<FraudAlert[]>([]);
   readonly formatOccupancy = formatOccupancy;
   readonly Math = Math;
+  readonly gatePaused = computed(() => gateIsPaused(this.gate()));
+  readonly openAlerts = computed(() => this.alerts().filter((alert) => alert.status === 'open'));
 
   readonly zones = computed<ZoneOccupancy[]>(() => this.metrics()?.zones ?? []);
   readonly feed = computed(() =>
@@ -198,6 +245,10 @@ export class DemoLivePage implements OnInit, OnDestroy {
 
   resultLabel(result: string): string {
     return ACCESS_RESULT_LABEL[result] ?? result;
+  }
+
+  alertLabel(kind: string): string {
+    return FRAUD_ALERT_LABEL[kind] ?? kind;
   }
 
   tone(percent: number): string {
@@ -314,6 +365,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
       this.result.set(null);
       this.rushNote.set('');
       this.transferNote.set('');
+      this.alerts.set([]);
       toast.success('Demo reiniciada');
       await this.bootstrap();
     } catch (err) {
@@ -378,17 +430,72 @@ export class DemoLivePage implements OnInit, OnDestroy {
       this.stream = connectLiveStream(
         live.id,
         (event) => {
-          if (event.type === 'security_alert') {
-            toast.warning(String(event.payload['message'] ?? 'Alerta de seguridad'));
+          if (event.type === 'security_alert' || event.type === 'alert_created' || event.type === 'alert_updated') {
+            toast.warning(String(event.payload['title'] ?? event.payload['message'] ?? 'Alerta de seguridad'));
           }
           if (event.type !== 'heartbeat') {
             void this.reloadMetrics();
+            void this.reloadAlerts();
+            void this.reloadGate();
+            void this.refreshPass();
           }
         },
         (status) => this.status.set(status),
       );
     }
+    await this.reloadAlerts();
     await this.refreshToken();
+  }
+
+  async revokeFromAlert(alert: FraudAlert): Promise<void> {
+    if (!alert.ticketId) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.revokeTicket(alert.ticketId);
+      toast.success('Billete revocado. El acceso queda bloqueado.');
+      await this.reloadAlerts();
+      await this.refreshPass();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async pauseFromAlert(alert: FraudAlert): Promise<void> {
+    const gateId = alert.gateId ?? this.gate()?.id;
+    if (!gateId) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.pauseGate(gateId, 'Puerta pausada por seguridad desde Sala de Control.');
+      toast.message('Puerta pausada por seguridad');
+      await this.reloadGate();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async resumeCurrentGate(): Promise<void> {
+    const gate = this.gate();
+    if (!gate) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      await this.catalog.resumeGate(gate.id);
+      toast.success('Puerta reanudada');
+      await this.reloadGate();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   private async validate(payload: string, manageBusy = true): Promise<void> {
@@ -404,6 +511,8 @@ export class DemoLivePage implements OnInit, OnDestroy {
       const response = await this.catalog.validateGate(gate.id, payload, 'entry');
       this.applyResult(response);
       await this.reloadMetrics();
+      await this.reloadAlerts();
+      await this.reloadGate();
       await this.refreshPass();
     } catch (err) {
       toast.error(apiErrorMessage(err));
@@ -444,9 +553,27 @@ export class DemoLivePage implements OnInit, OnDestroy {
     this.metrics.set(await this.catalog.metrics(event.id));
   }
 
+  private async reloadAlerts(): Promise<void> {
+    const event = this.event();
+    if (!event) {
+      return;
+    }
+    this.alerts.set(await this.catalog.listAlerts(event.id));
+  }
+
+  private async reloadGate(): Promise<void> {
+    const current = this.gate();
+    if (!current) {
+      return;
+    }
+    this.gate.set(await this.catalog.getGate(current.id));
+  }
+
   private async refreshToken(): Promise<void> {
     const ticket = this.pass();
     if (!this.alive || !ticket || ticket.status === 'revoked') {
+      this.qrSvg.set(null);
+      this.payload.set('');
       return;
     }
     try {

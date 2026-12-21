@@ -8,10 +8,15 @@ import (
 )
 
 const (
-	EventAccessValidated = "access_validated"
-	EventCapacityUpdated = "capacity_updated"
-	EventSecurityAlert   = "security_alert"
-	EventHeartbeat       = "heartbeat"
+	EventAccessValidated   = "access_validated"
+	EventCapacityUpdated   = "capacity_updated"
+	EventSecurityAlert     = "security_alert"
+	EventHeartbeat         = "heartbeat"
+	EventAlertCreated      = "alert_created"
+	EventAlertUpdated      = "alert_updated"
+	EventAlertResolved     = "alert_resolved"
+	EventGateStatusChanged = "gate_status_changed"
+	EventTicketRevoked     = "ticket_revoked"
 )
 
 type Message struct {
