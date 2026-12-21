@@ -209,7 +209,7 @@ export class EventDetailPage implements OnInit {
   readonly gates = signal<Gate[]>([]);
   readonly tickets = signal<Ticket[]>([]);
   readonly logs = signal<AccessLog[]>([]);
-  zoneForm = { name: '', code: '', capacity: 100, colorHex: '#22D3EE', allowReentry: false };
+  zoneForm = { name: '', code: '', capacity: 100, colorHex: '#09090B', allowReentry: false };
   gateForm = { name: '', code: '', zoneId: '' };
   ticketForm = { holderName: '', holderEmail: '', seatLabel: '', zoneId: '' };
 
@@ -267,7 +267,7 @@ export class EventDetailPage implements OnInit {
     try {
       await this.catalog.createZone(eventId, this.zoneForm);
       toast.success('Zona creada');
-      this.zoneForm = { name: '', code: '', capacity: 100, colorHex: '#22D3EE', allowReentry: false };
+      this.zoneForm = { name: '', code: '', capacity: 100, colorHex: '#09090B', allowReentry: false };
       await this.reload();
     } catch (err) {
       toast.error(apiErrorMessage(err));

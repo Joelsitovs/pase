@@ -13,7 +13,7 @@ const scalarDocsHTML = `<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Pase · Documentación de la API</title>
     <style>
-      html, body { margin: 0; background: #070b12; color: #e8eef7; }
+      html, body { margin: 0; background: #FFFFFF; color: #09090B; }
     </style>
   </head>
   <body>
@@ -22,9 +22,9 @@ const scalarDocsHTML = `<!doctype html>
     <script>
       Scalar.createApiReference('#app', {
         url: '/openapi.yaml',
-        darkMode: true,
+        darkMode: false,
         hideDarkModeToggle: false,
-        theme: 'deepSpace',
+        theme: 'default',
         metaData: { title: 'Pase · API v1' }
       })
     </script>

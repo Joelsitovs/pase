@@ -1,10 +1,11 @@
 import { DatePipe } from '@angular/common';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
+import { EventChromeService } from '../core/event-chrome.service';
 import { ACCESS_RESULT_LABEL, AuditRow, EventItem, Gate, WebhookDelivery } from '../core/models';
 
 @Component({
@@ -24,24 +25,18 @@ import { ACCESS_RESULT_LABEL, AuditRow, EventItem, Gate, WebhookDelivery } from 
 
     <section class="card">
       <div class="section-head">
-        <h2>Evento</h2>
-      </div>
-      <label>
-        Seleccionar evento
-        <select [ngModel]="event()?.id ?? ''" (ngModelChange)="changeEvent($event)">
-          @for (item of events(); track item.id) {
-            <option [value]="item.id">{{ item.name }} · {{ item.city }}</option>
-          }
-        </select>
-      </label>
-    </section>
-
-    <section class="card">
-      <div class="section-head">
         <h2>Auditoría de accesos</h2>
         <button type="button" class="primary-btn" [disabled]="busy() || !event()" (click)="exportCsv()">Exportar CSV</button>
       </div>
-      <div class="inline-form audit-filters">
+      <div class="toolbar audit-filters">
+        <label>
+          Evento
+          <select [ngModel]="event()?.id ?? ''" (ngModelChange)="changeEvent($event)">
+            @for (item of events(); track item.id) {
+              <option [value]="item.id">{{ item.name }} · {{ item.city }}</option>
+            }
+          </select>
+        </label>
         <label>
           Resultado
           <select [ngModel]="resultFilter()" (ngModelChange)="setResult($event)">
@@ -90,7 +85,7 @@ import { ACCESS_RESULT_LABEL, AuditRow, EventItem, Gate, WebhookDelivery } from 
                 <td>{{ row.gateName }}</td>
                 <td>{{ row.operatorName || '—' }}</td>
                 <td>{{ row.action === 'exit' ? 'Salida' : 'Entrada' }}</td>
-                <td>{{ resultLabel(row.result) }}</td>
+                <td><span class="result-pill" [attr.data-result]="row.result">{{ resultLabel(row.result) }}</span></td>
                 <td>{{ row.reason }}</td>
                 <td>{{ row.scannedAt | date: 'd MMM y, HH:mm:ss' }}</td>
               </tr>
@@ -155,9 +150,11 @@ import { ACCESS_RESULT_LABEL, AuditRow, EventItem, Gate, WebhookDelivery } from 
     </section>
   `,
 })
-export class AuditPage implements OnInit {
+export class AuditPage implements OnInit, OnDestroy {
+  private routeSub: { unsubscribe(): void } | null = null;
   private readonly catalog = inject(CatalogService);
   private readonly route = inject(ActivatedRoute);
+  private readonly chrome = inject(EventChromeService);
 
   readonly events = signal<EventItem[]>([]);
   readonly event = signal<EventItem | null>(null);
@@ -175,21 +172,27 @@ export class AuditPage implements OnInit {
     return ACCESS_RESULT_LABEL[result] ?? result;
   }
 
+  ngOnDestroy(): void {
+    this.routeSub?.unsubscribe();
+  }
+
   async ngOnInit(): Promise<void> {
     try {
       const demo = await this.catalog.demoStatus();
       this.demoEnabled.set(demo.enabled);
       const events = await this.catalog.listEvents();
       this.events.set(events);
-      const routeId = this.route.snapshot.paramMap.get('id');
-      const selected =
-        events.find((item) => item.id === routeId) ??
-        events.find((item) => item.slug === 'noche-sonora-madrid-2026') ??
-        events[0] ??
-        null;
-      if (selected) {
-        await this.loadEvent(selected);
-      }
+      this.routeSub = this.route.paramMap.subscribe((params) => {
+        const routeId = params.get('id');
+        const selected =
+          events.find((item) => item.id === routeId) ??
+          events.find((item) => item.slug === 'noche-sonora-madrid-2026') ??
+          events[0] ??
+          null;
+        if (selected) {
+          void this.loadEvent(selected);
+        }
+      });
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
@@ -263,6 +266,7 @@ export class AuditPage implements OnInit {
 
   private async loadEvent(event: EventItem): Promise<void> {
     this.event.set(event);
+    this.chrome.setContext('Auditoría', this.events(), event.id, false);
     this.gates.set(await this.catalog.listGates(event.id));
     await this.reloadAudit();
     await this.reloadWebhooks();
