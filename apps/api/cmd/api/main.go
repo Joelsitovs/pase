@@ -1,0 +1,73 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Joelsitovs/pase/apps/api/internal/application"
+	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
+	httpinfra "github.com/Joelsitovs/pase/apps/api/internal/infrastructure/http"
+	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/postgres"
+)
+
+func main() {
+	databaseURL := env("DATABASE_URL", "postgres://pase@localhost:5432/pase?sslmode=disable")
+	addr := env("HTTP_ADDR", ":8080")
+	cookieSecure := env("COOKIE_SECURE", "false") == "true"
+	webOrigin := env("WEB_ORIGIN", "http://localhost:4200")
+	skew := 1
+
+	ctx := context.Background()
+	pool, err := postgres.Connect(ctx, databaseURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer pool.Close()
+
+	if err := postgres.Migrate(ctx, pool, postgres.FindMigrationsDir()); err != nil {
+		log.Fatal(err)
+	}
+
+	store := postgres.NewStore(pool)
+	clock := application.SystemClock()
+	qr := crypto.NewEngine(skew)
+	auth := application.NewAuthService(postgres.Users{Store: store}, postgres.Sessions{Store: store}, clock)
+	catalog := application.NewCatalogService(
+		postgres.Events{Store: store},
+		postgres.Zones{Store: store},
+		postgres.Gates{Store: store},
+		postgres.Tickets{Store: store},
+		postgres.AccessLogs{Store: store},
+		clock,
+		qr,
+	)
+	validator := postgres.NewValidator(store, qr)
+	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin}, pool, auth, catalog, validator)
+
+	httpServer := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		log.Printf("pase api listening on %s", addr)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	<-stop
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+}
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}

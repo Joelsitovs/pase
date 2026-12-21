@@ -1,0 +1,27 @@
+import { Routes } from '@angular/router';
+import { authGuard, guestGuard } from './core/auth.guard';
+
+export const routes: Routes = [
+  {
+    path: 'login',
+    canActivate: [guestGuard],
+    loadComponent: () => import('./pages/login').then((m) => m.LoginPage),
+  },
+  {
+    path: '',
+    canActivate: [authGuard],
+    loadComponent: () => import('./layout/shell').then((m) => m.Shell),
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'eventos' },
+      {
+        path: 'eventos',
+        loadComponent: () => import('./pages/events').then((m) => m.EventsPage),
+      },
+      {
+        path: 'eventos/:id',
+        loadComponent: () => import('./pages/event-detail').then((m) => m.EventDetailPage),
+      },
+    ],
+  },
+  { path: '**', redirectTo: 'eventos' },
+];
