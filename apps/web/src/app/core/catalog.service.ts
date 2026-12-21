@@ -13,6 +13,7 @@ import {
   OfflineScanResult,
   QrToken,
   LiveMetrics,
+  ObservabilitySummary,
   RushSummary,
   SearchCatalog,
   Ticket,
@@ -128,6 +129,10 @@ export class CatalogService {
 
   metrics(eventId: string): Promise<LiveMetrics> {
     return this.api.get<LiveMetrics>(`/api/v1/events/${eventId}/metrics`);
+  }
+
+  observabilitySummary(): Promise<ObservabilitySummary> {
+    return this.api.get<ObservabilitySummary>('/api/v1/observability/summary');
   }
 
   simulateRush(eventId: string): Promise<RushSummary> {

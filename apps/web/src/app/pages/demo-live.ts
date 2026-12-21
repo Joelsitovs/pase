@@ -7,7 +7,7 @@ import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
 import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
 import { ringDashoffset, rotationState, serverOffsetMs } from '../core/qr-rotation';
-import { formatOccupancy } from '../core/format';
+import { formatMs, formatOccupancy } from '../core/format';
 import {
   ACCESS_RESULT_LABEL,
   EventItem,
@@ -15,6 +15,7 @@ import {
   FraudAlert,
   GateSnapshot,
   LiveMetrics,
+  ObservabilitySummary,
   TicketPass,
   ValidationResponse,
   ZoneOccupancy,
@@ -116,6 +117,11 @@ interface GateResult {
         <p class="eyebrow">Torno de puerta + aforo en vivo</p>
         <h2>{{ gate()?.name || 'Puerta Pista A' }}</h2>
         <p class="muted">{{ gate()?.zone?.name }} · validación atómica en Go y PostgreSQL</p>
+        <p class="telemetry-inline tabular" data-testid="demo-live-latency">
+          Latencia p50 {{ formatMs(telemetry()?.validationLatencyMs?.p50) }} ms
+          · p95 {{ formatMs(telemetry()?.validationLatencyMs?.p95) }} ms
+          · última {{ formatMs(telemetry()?.validationLatencyMs?.lastMs) }} ms
+        </p>
         @if (gatePaused()) {
           <div class="pause-banner" role="status">
             <strong>Puerta pausada por seguridad</strong>
@@ -219,6 +225,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly event = signal<EventItem | null>(null);
   readonly gate = signal<GateSnapshot | null>(null);
   readonly metrics = signal<LiveMetrics | null>(null);
+  readonly telemetry = signal<ObservabilitySummary | null>(null);
   readonly qrSvg = signal<SafeHtml | null>(null);
   readonly remainingSeconds = signal(15);
   readonly progress = signal(1);
@@ -234,6 +241,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly scanAction = signal<'entry' | 'exit'>('entry');
   readonly alerts = signal<FraudAlert[]>([]);
   readonly formatOccupancy = formatOccupancy;
+  readonly formatMs = formatMs;
   readonly Math = Math;
   readonly gatePaused = computed(() => gateIsPaused(this.gate()));
   readonly openAlerts = computed(() => this.alerts().filter((alert) => alert.status === 'open'));
@@ -253,6 +261,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
   private offsetMs = 0;
   private tickTimer: number | null = null;
   private refreshTimer: number | null = null;
+  private telemetryTimer: number | null = null;
   private stream: LiveStreamHandle | null = null;
   private alive = true;
 
@@ -280,6 +289,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
       this.demoEnabled.set(demo.enabled);
       await this.bootstrap();
       this.tickTimer = window.setInterval(() => this.tick(), 200);
+      this.telemetryTimer = window.setInterval(() => void this.reloadTelemetry(), 1000);
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
@@ -293,6 +303,9 @@ export class DemoLivePage implements OnInit, OnDestroy {
     }
     if (this.refreshTimer !== null) {
       window.clearTimeout(this.refreshTimer);
+    }
+    if (this.telemetryTimer !== null) {
+      window.clearInterval(this.telemetryTimer);
     }
   }
 
@@ -353,6 +366,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
       });
       toast.message(`Doble entrada simultánea: ${granted} permitido / ${used} rechazado por ya usado`);
       await this.reloadMetrics();
+      await this.reloadTelemetry();
       await this.refreshPass();
     } catch (err) {
       toast.error(apiErrorMessage(err));
@@ -374,6 +388,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
       );
       toast.success('Avalancha simulada en puerta');
       await this.reloadMetrics();
+      await this.reloadTelemetry();
     } catch (err) {
       toast.error(apiErrorMessage(err));
     } finally {
@@ -458,6 +473,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
           }
           if (event.type !== 'heartbeat') {
             void this.reloadMetrics();
+            void this.reloadTelemetry();
             void this.reloadAlerts();
             void this.reloadGate();
             void this.refreshPass();
@@ -534,6 +550,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
       const response = await this.catalog.validateGate(gate.id, payload, action);
       this.applyResult(response);
       await this.reloadMetrics();
+      await this.reloadTelemetry();
       await this.reloadAlerts();
       await this.reloadGate();
       await this.refreshPass();
@@ -574,6 +591,15 @@ export class DemoLivePage implements OnInit, OnDestroy {
       return;
     }
     this.metrics.set(await this.catalog.metrics(event.id));
+    await this.reloadTelemetry();
+  }
+
+  private async reloadTelemetry(): Promise<void> {
+    try {
+      this.telemetry.set(await this.catalog.observabilitySummary());
+    } catch {
+      // Keep the last live readout if a poll fails.
+    }
   }
 
   private async reloadAlerts(): Promise<void> {

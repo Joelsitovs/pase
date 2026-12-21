@@ -15,13 +15,14 @@ import {
   FraudAlert,
   Gate,
   LiveMetrics,
+  ObservabilitySummary,
   gateIsPaused,
   occupancyTone,
   occupancyAlertLabel,
   REJECTION_LABEL,
   ZoneOccupancy,
 } from '../core/models';
-import { formatEs, formatOccupancy } from '../core/format';
+import { formatEs, formatMs, formatOccupancy, formatPct } from '../core/format';
 import { LiveCharts } from './live-charts';
 
 type FeedFilter = 'todos' | 'granted' | 'rechazos';
@@ -45,6 +46,29 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
         }
       </div>
     </section>
+
+    <div class="telemetry-strip" data-testid="control-telemetry">
+      <div class="telemetry-cell">
+        <small>Latencia p50</small>
+        <strong class="tabular">{{ formatMs(telemetry()?.validationLatencyMs?.p50) }} ms</strong>
+      </div>
+      <div class="telemetry-cell">
+        <small>Latencia p95</small>
+        <strong class="tabular">{{ formatMs(telemetry()?.validationLatencyMs?.p95) }} ms</strong>
+      </div>
+      <div class="telemetry-cell">
+        <small>Latencia p99</small>
+        <strong class="tabular">{{ formatMs(telemetry()?.validationLatencyMs?.p99) }} ms</strong>
+      </div>
+      <div class="telemetry-cell">
+        <small>Tasa de rechazos</small>
+        <strong class="tabular">{{ formatPct(telemetry()?.rejectionRatePct) }}</strong>
+      </div>
+      <div class="telemetry-cell">
+        <small>Conexiones SSE</small>
+        <strong class="tabular">{{ telemetry()?.sseActiveConnections ?? '—' }}</strong>
+      </div>
+    </div>
 
     @if (metrics(); as data) {
       <div class="kpi-strip">
@@ -254,6 +278,7 @@ export class ControlPage implements OnDestroy {
 
   readonly event = signal<EventItem | null>(null);
   readonly metrics = signal<LiveMetrics | null>(null);
+  readonly telemetry = signal<ObservabilitySummary | null>(null);
   readonly alerts = signal<FraudAlert[]>([]);
   readonly gates = signal<Gate[]>([]);
   readonly status = signal<StreamStatus>('connecting');
@@ -262,6 +287,8 @@ export class ControlPage implements OnDestroy {
   readonly Math = Math;
   readonly formatEs = formatEs;
   readonly formatOccupancy = formatOccupancy;
+  readonly formatMs = formatMs;
+  readonly formatPct = formatPct;
   readonly gateIsPaused = gateIsPaused;
 
   readonly openAlerts = computed(() => this.alerts().filter((alert) => alert.status === 'open'));
@@ -288,6 +315,7 @@ export class ControlPage implements OnDestroy {
 
   private stream: LiveStreamHandle | null = null;
   private refreshTimer: number | null = null;
+  private telemetryTimer: number | null = null;
 
   readonly filteredFeed = computed(() => {
     const logs = this.metrics()?.recent_scans ?? [];
@@ -446,10 +474,14 @@ export class ControlPage implements OnDestroy {
         (event) => this.onStream(event.type, event.payload),
         (status) => this.status.set(status),
       );
+      await this.reloadTelemetry();
       this.refreshTimer = window.setInterval(() => {
         void this.reloadMetrics(current.id);
         void this.reloadSecurity();
       }, 8000);
+      this.telemetryTimer = window.setInterval(() => {
+        void this.reloadTelemetry();
+      }, 1000);
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
@@ -462,6 +494,10 @@ export class ControlPage implements OnDestroy {
       window.clearInterval(this.refreshTimer);
       this.refreshTimer = null;
     }
+    if (this.telemetryTimer !== null) {
+      window.clearInterval(this.telemetryTimer);
+      this.telemetryTimer = null;
+    }
   }
 
   private onStream(type: string, payload: Record<string, unknown>): void {
@@ -472,6 +508,15 @@ export class ControlPage implements OnDestroy {
     if (eventId && type !== 'heartbeat') {
       void this.reloadMetrics(eventId);
       void this.reloadSecurity();
+      void this.reloadTelemetry();
+    }
+  }
+
+  private async reloadTelemetry(): Promise<void> {
+    try {
+      this.telemetry.set(await this.catalog.observabilitySummary());
+    } catch {
+      // Keep the last live readout if a poll fails.
     }
   }
 

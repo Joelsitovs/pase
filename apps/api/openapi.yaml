@@ -11,6 +11,7 @@ servers:
     description: Entorno local
 tags:
   - name: Salud
+  - name: Observabilidad
   - name: Auth
   - name: Eventos
   - name: Zonas
@@ -47,6 +48,21 @@ paths:
           description: PostgreSQL responde
         "503":
           description: Base de datos no disponible
+  /metrics:
+    get:
+      tags: [Observabilidad]
+      summary: Métricas Prometheus
+      description: |
+        Expone `pase_gate_validation_duration_seconds`, `pase_gate_validations_total`,
+        `pase_sse_active_connections` y `pase_http_requests_total` en formato texto Prometheus.
+      operationId: prometheusMetrics
+      responses:
+        "200":
+          description: Métricas en text/plain; version=0.0.4
+          content:
+            text/plain:
+              schema:
+                type: string
   /openapi.yaml:
     get:
       tags: [Salud]
@@ -683,6 +699,23 @@ paths:
       responses:
         "200":
           description: Métricas en vivo
+  /api/v1/observability/summary:
+    get:
+      tags: [Observabilidad]
+      summary: Resumen de latencia, rechazos y SSE
+      description: Devuelve p50, p95, p99 y la última validación en milisegundos, el total de validaciones, la tasa de rechazos, las conexiones SSE activas y el tiempo en marcha.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Telemetría en directo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ObservabilitySummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/events/{eventId}/stream:
     get:
       tags: [Directo]
@@ -879,6 +912,21 @@ components:
       type: object
       properties:
         status: { type: string }
+    ObservabilitySummary:
+      type: object
+      properties:
+        validationLatencyMs:
+          type: object
+          properties:
+            p50: { type: number, description: Percentil 50 de la ventana reciente, en milisegundos }
+            p95: { type: number, description: Percentil 95 de la ventana reciente, en milisegundos }
+            p99: { type: number, description: Percentil 99 de la ventana reciente, en milisegundos }
+            lastMs: { type: number, description: Duración de la última validación, en milisegundos }
+        validationsTotal: { type: integer }
+        rejectionsTotal: { type: integer }
+        rejectionRatePct: { type: number }
+        sseActiveConnections: { type: integer }
+        uptimeSeconds: { type: number }
     User:
       type: object
       properties:
