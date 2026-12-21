@@ -2,7 +2,14 @@ import { expect, type Page } from '@playwright/test';
 
 export async function loginAs(page: Page, name: string): Promise<void> {
   await page.goto('/login');
-  await page.getByRole('button', { name: new RegExp(name) }).click();
+  const salir = page.getByRole('button', { name: 'Salir' });
+  if (await salir.isVisible().catch(() => false)) {
+    await salir.click();
+    await page.goto('/login');
+  }
+  const account = page.getByRole('button', { name: new RegExp(name) });
+  await expect(account).toBeVisible();
+  await account.click();
   await expect(page.getByRole('button', { name: 'Salir' })).toBeVisible();
 }
 
