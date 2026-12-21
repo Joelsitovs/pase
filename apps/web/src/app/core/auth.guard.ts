@@ -1,6 +1,7 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { AuthService } from './auth.service';
+import { homeRouteFor } from './home-route';
 
 export const authGuard: CanActivateFn = async () => {
   const auth = inject(AuthService);
@@ -17,5 +18,5 @@ export const guestGuard: CanActivateFn = async () => {
   if (!auth.ready()) {
     await auth.restore();
   }
-  return auth.user() ? router.parseUrl('/eventos') : true;
+  return auth.user() ? router.parseUrl(homeRouteFor(auth.user()?.role)) : true;
 };

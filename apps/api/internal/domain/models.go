@@ -167,8 +167,10 @@ type AccessLog struct {
 
 type QRToken struct {
 	Payload     string
+	Step        int64
 	ValidUntil  time.Time
 	StepSeconds int
+	ServerTime  time.Time
 }
 
 type ValidationOutcome struct {
@@ -177,4 +179,42 @@ type ValidationOutcome struct {
 	Reason string
 	Ticket *Ticket
 	Log    AccessLog
+}
+
+type TicketPass struct {
+	Ticket Ticket
+	Event  Event
+	Zone   Zone
+}
+
+type GateSnapshot struct {
+	Gate      Gate
+	Zone      Zone
+	Occupancy int
+}
+
+type OfflineScanInput struct {
+	ClientScanID string
+	QRPayload    string
+	Action       AccessAction
+	ScannedAt    time.Time
+}
+
+type OfflineScanResult struct {
+	ClientScanID string
+	Status       string
+	Result       AccessResult
+	Action       AccessAction
+	Reason       string
+	Ticket       *Ticket
+	Log          *AccessLog
+}
+
+const (
+	OfflineReconciled = "reconciled"
+	OfflineDuplicate  = "duplicate"
+)
+
+func (a AccessAction) Valid() bool {
+	return a == ActionEntry || a == ActionExit
 }

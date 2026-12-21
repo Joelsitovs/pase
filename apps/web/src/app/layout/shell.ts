@@ -3,6 +3,7 @@ import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/rou
 import { LucideAngularModule } from 'lucide-angular';
 import { NgxSonnerToaster } from 'ngx-sonner';
 import { AuthService } from '../core/auth.service';
+import { homeRouteFor } from '../core/home-route';
 import { ROLE_LABEL } from '../core/models';
 import { ThemeService } from '../core/theme.service';
 import { CommandPalette } from './command-palette';
@@ -13,7 +14,7 @@ import { CommandPalette } from './command-palette';
   template: `
     <div class="shell">
       <header class="topbar">
-        <a routerLink="/eventos" class="brand">
+        <a [routerLink]="homeLink()" class="brand">
           <span class="brand-mark">P</span>
           <span>
             <strong>Pase</strong>
@@ -22,6 +23,12 @@ import { CommandPalette } from './command-palette';
         </a>
         <nav>
           <a routerLink="/eventos" routerLinkActive="active">Eventos</a>
+          @if (auth.isAttendee() || auth.isOrganizer()) {
+            <a routerLink="/pass" routerLinkActive="active">Mi pase</a>
+          }
+          @if (auth.isOperator() || auth.isOrganizer()) {
+            <a routerLink="/scanner" routerLinkActive="active">Escáner</a>
+          }
         </nav>
         <div class="topbar-actions">
           <button type="button" class="ghost-btn" (click)="palette.toggle()">⌘K</button>
@@ -51,6 +58,10 @@ export class Shell {
   roleLabel(): string {
     const role = this.auth.user()?.role;
     return role ? ROLE_LABEL[role] : '';
+  }
+
+  homeLink(): string {
+    return homeRouteFor(this.auth.user()?.role);
   }
 
   async logout(): Promise<void> {

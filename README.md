@@ -2,7 +2,7 @@
 
 Pase es una plataforma de ticketing y control de accesos en directo. Cada billete lleva un QR rotativo anti-clonado: el código cambia cada 15 segundos y una lectura simultánea del mismo billete nunca concede dos entradas.
 
-Esta entrega cubre la **fase 1**: monorepo, API en Go, esquema PostgreSQL, autenticación por cookie, motor TOTP, validación atómica en puerta, semilla de demostración y la base de la sala de control en Angular 21.
+Esta entrega cubre la **fase 2**: pase móvil rotativo, escáner de puerta PWA, cola sin conexión y reconciliación, sobre la base de la fase 1 (API Go, PostgreSQL, autenticación por cookie, motor TOTP y sala de control Angular 21).
 
 Todos los eventos, recintos y personas de la semilla son ficticios.
 
@@ -96,11 +96,15 @@ PASE1.<ticket_id>.<step>.<code_hex>
 - Desfase configurable: ±1 paso
 - Un código capturado y ya caducado responde `rejected_expired_qr`
 
-`GET /api/v1/tickets/{ticketId}/qr-token` devuelve el payload actual, `valid_until` y `step_seconds: 15`.
+`GET /api/v1/tickets/{ticketId}/qr-token` devuelve `{ payload, step, valid_until, step_seconds: 15, server_time }` para el titular y para organización.
+
+`GET /api/v1/tickets/mine` lista los pases del asistente autenticado, con evento, zona, asiento y estado.
 
 ## Validación en puerta
 
-`POST /api/v1/gates/{gateId}/validate` abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y comprueba zona, revocación, caducidad, firma, aforo y reentrada.
+`POST /api/v1/gates/{gateId}/validate` abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y comprueba zona, revocación, caducidad, firma, aforo y reentrada. Acepta `action: "entry" | "exit"` cuando la zona permite reentrada.
+
+`POST /api/v1/gates/{gateId}/sync-offline` reconcilia un lote de lecturas `{ client_scan_id, qr_payload, action, scanned_at }` en una transacción, evita dobles concesiones y devuelve el estado de cada elemento.
 
 Resultados posibles: `granted`, `rejected_expired_qr`, `rejected_already_used`, `rejected_wrong_zone`, `rejected_revoked`, `rejected_invalid_qr`, `rejected_capacity_full`.
 
@@ -110,7 +114,9 @@ Resultados posibles: `granted`, `rejected_expired_qr`, `rejected_already_used`, 
 - `POST /api/v1/auth/logout`
 - `GET /api/v1/auth/me`
 - CRUD de eventos, zonas, puertas y billetes bajo `/api/v1`
+- `GET /api/v1/tickets/mine`
 - `POST /api/v1/tickets/{ticketId}/revoke`
+- `POST /api/v1/gates/{gateId}/sync-offline`
 
 Roles:
 
@@ -136,6 +142,9 @@ Las pruebas de Go incluyen el motor de 15 segundos y un caso concurrente con 20 
 ## Interfaz
 
 La sala de control arranca en modo oscuro, permite cambiar a claro (se guarda en `localStorage`) y abre la paleta de comandos con `Cmd+K` / `Ctrl+K`. Desde ahí se buscan eventos, zonas, puertas y acciones rápidas.
+
+- `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo, cuenta atrás y copia o congelado del código.
+- `/scanner` y `/scanner/:gateId`: escáner de puerta con cámara, lectura manual, modos entrada/salida, aviso visual y cola IndexedDB. El manifiesto PWA está en `manifest.webmanifest`.
 
 ## Despliegue previsto
 

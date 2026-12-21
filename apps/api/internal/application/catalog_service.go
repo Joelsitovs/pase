@@ -364,8 +364,97 @@ func (s *CatalogService) QRToken(ctx context.Context, actor domain.User, ticketI
 		return domain.QRToken{}, domain.ErrForbidden
 	}
 	now := s.clock.Now()
-	payload, _, validUntil := s.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
-	return domain.QRToken{Payload: payload, ValidUntil: validUntil, StepSeconds: s.qr.StepSeconds()}, nil
+	payload, step, validUntil := s.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+	return domain.QRToken{
+		Payload:     payload,
+		Step:        step,
+		ValidUntil:  validUntil,
+		StepSeconds: s.qr.StepSeconds(),
+		ServerTime:  now,
+	}, nil
+}
+
+func (s *CatalogService) ListMyTickets(ctx context.Context, actor domain.User) ([]domain.TicketPass, error) {
+	var tickets []domain.Ticket
+	var err error
+	switch actor.Role {
+	case domain.RoleAttendee:
+		tickets, err = s.tickets.ListByHolderEmail(ctx, actor.Email)
+	case domain.RoleOrganizer:
+		tickets, err = s.tickets.ListAll(ctx)
+	default:
+		return nil, domain.ErrForbidden
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.TicketPass, 0, len(tickets))
+	events := map[uuid.UUID]domain.Event{}
+	zones := map[uuid.UUID]domain.Zone{}
+	for _, ticket := range tickets {
+		event, ok := events[ticket.EventID]
+		if !ok {
+			event, err = s.events.GetByID(ctx, ticket.EventID)
+			if err != nil {
+				return nil, err
+			}
+			events[ticket.EventID] = event
+		}
+		zone, ok := zones[ticket.ZoneID]
+		if !ok {
+			zone, err = s.zones.GetByID(ctx, ticket.ZoneID)
+			if err != nil {
+				return nil, err
+			}
+			zones[ticket.ZoneID] = zone
+		}
+		out = append(out, domain.TicketPass{Ticket: ticket, Event: event, Zone: zone})
+	}
+	return out, nil
+}
+
+func (s *CatalogService) GetGateSnapshot(ctx context.Context, actor domain.User, gateID uuid.UUID) (domain.GateSnapshot, error) {
+	if actor.Role == domain.RoleAttendee {
+		return domain.GateSnapshot{}, domain.ErrForbidden
+	}
+	gate, err := s.gates.GetByID(ctx, gateID)
+	if err != nil {
+		return domain.GateSnapshot{}, err
+	}
+	zone, err := s.zones.GetByID(ctx, gate.ZoneID)
+	if err != nil {
+		return domain.GateSnapshot{}, err
+	}
+	occupancy, err := s.logs.CountInside(ctx, zone.ID)
+	if err != nil {
+		return domain.GateSnapshot{}, err
+	}
+	return domain.GateSnapshot{Gate: gate, Zone: zone, Occupancy: occupancy}, nil
+}
+
+func (s *CatalogService) ListVisibleGates(ctx context.Context, actor domain.User) ([]domain.GateSnapshot, error) {
+	if actor.Role == domain.RoleAttendee {
+		return nil, domain.ErrForbidden
+	}
+	events, err := s.ListEvents(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.GateSnapshot, 0)
+	for _, event := range events {
+		gates, gerr := s.gates.ListByEvent(ctx, event.ID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		for _, gate := range gates {
+			snap, serr := s.GetGateSnapshot(ctx, actor, gate.ID)
+			if serr != nil {
+				return nil, serr
+			}
+			out = append(out, snap)
+		}
+	}
+	return out, nil
 }
 
 func (s *CatalogService) ListAccessLogs(ctx context.Context, actor domain.User, eventID uuid.UUID) ([]domain.AccessLog, error) {

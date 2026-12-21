@@ -7,6 +7,7 @@ import { LucideAngularModule } from 'lucide-angular';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { AuthService } from '../core/auth.service';
+import { homeRouteFor } from '../core/home-route';
 
 @Component({
   selector: 'app-login',
@@ -14,7 +15,7 @@ import { AuthService } from '../core/auth.service';
   template: `
     <main class="login-shell">
       <section class="login-panel">
-        <p class="eyebrow">Control de sala · Fase 1</p>
+        <p class="eyebrow">Control de sala · Fase 2</p>
         <h1>Pase</h1>
         <p class="lede">Accesos en directo con QR rotativo anti-clonado. Entra con una cuenta de demostración o con tu correo.</p>
 
@@ -87,7 +88,7 @@ export class LoginPage {
     try {
       const user = await this.auth.login(this.email, this.password);
       toast.success(`Hola, ${user.fullName}`);
-      await this.router.navigateByUrl('/eventos');
+      await this.router.navigateByUrl(homeRouteFor(user.role));
     } catch (err) {
       toast.error(apiErrorMessage(err));
     } finally {
