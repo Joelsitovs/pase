@@ -23,6 +23,7 @@ services:
       HTTP_ADDR: :8080
       COOKIE_SECURE: "false"
       WEB_ORIGIN: http://localhost:4200
+      DEMO_MODE: "true"
       MIGRATIONS_DIR: /app/migrations
     ports:
       - "8080:8080"

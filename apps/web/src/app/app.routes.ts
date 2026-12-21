@@ -37,6 +37,18 @@ export const routes: Routes = [
         path: 'scanner/:gateId',
         loadComponent: () => import('./pages/scanner').then((m) => m.ScannerPage),
       },
+      {
+        path: 'control',
+        loadComponent: () => import('./pages/control').then((m) => m.ControlPage),
+      },
+      {
+        path: 'events/:id/live',
+        loadComponent: () => import('./pages/control').then((m) => m.ControlPage),
+      },
+      {
+        path: 'demo-live',
+        loadComponent: () => import('./pages/demo-live').then((m) => m.DemoLivePage),
+      },
     ],
   },
   { path: '**', redirectTo: 'eventos' },

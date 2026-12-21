@@ -150,3 +150,87 @@ export const TICKET_STATUS_LABEL: Record<TicketStatus, string> = {
   checked_in: 'Dentro',
   revoked: 'Revocado',
 };
+
+export interface ZoneOccupancy {
+  zone_id: string;
+  name: string;
+  code: string;
+  color_hex: string;
+  current_inside: number;
+  capacity: number;
+  percent: number;
+}
+
+export interface TimelineBucket {
+  bucket: string;
+  granted: number;
+  rejected: number;
+}
+
+export interface GateThroughput {
+  gate_id: string;
+  name: string;
+  code: string;
+  granted: number;
+  rejected: number;
+  total: number;
+}
+
+export interface SecurityAlert {
+  id: string;
+  kind: string;
+  severity: string;
+  message: string;
+  zone_id?: string;
+  ticket_id?: string;
+  created_at: string;
+}
+
+export interface LiveMetrics {
+  event_id: string;
+  generated_at: string;
+  zones: ZoneOccupancy[];
+  timeline: TimelineBucket[];
+  rejections: Record<string, number>;
+  gates: GateThroughput[];
+  alerts: SecurityAlert[];
+  recent_scans: AccessLog[];
+}
+
+export interface RushSummary {
+  granted: number;
+  rejected_already_used: number;
+  rejected_expired_qr: number;
+  rejected_wrong_zone: number;
+  rejected_revoked: number;
+  rejected_invalid_qr: number;
+  rejected_capacity_full: number;
+  duration_ms: number;
+  total: number;
+}
+
+export interface LiveStreamEvent {
+  type: 'access_validated' | 'capacity_updated' | 'security_alert' | 'heartbeat' | string;
+  event_id: string;
+  timestamp: string;
+  payload: Record<string, unknown>;
+}
+
+export const REJECTION_LABEL: Record<string, string> = {
+  rejected_expired_qr: 'QR caducado',
+  rejected_already_used: 'Ya usado',
+  rejected_wrong_zone: 'Zona incorrecta',
+  rejected_revoked: 'Revocado',
+  rejected_invalid_qr: 'QR inválido',
+  rejected_capacity_full: 'Aforo completo',
+};
+
+export function occupancyTone(percent: number): 'normal' | 'amber' | 'red' {
+  if (percent >= 95) {
+    return 'red';
+  }
+  if (percent >= 85) {
+    return 'amber';
+  }
+  return 'normal';
+}

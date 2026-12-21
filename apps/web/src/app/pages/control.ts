@@ -1,0 +1,246 @@
+import { DatePipe } from '@angular/common';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { toast } from 'ngx-sonner';
+import { apiErrorMessage } from '../core/api';
+import { CatalogService } from '../core/catalog.service';
+import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
+import {
+  ACCESS_RESULT_LABEL,
+  AccessLog,
+  EventItem,
+  LiveMetrics,
+  occupancyTone,
+  REJECTION_LABEL,
+  SecurityAlert,
+  ZoneOccupancy,
+} from '../core/models';
+import { LiveCharts } from './live-charts';
+
+type FeedFilter = 'todos' | 'granted' | 'rechazos';
+
+@Component({
+  selector: 'app-control',
+  imports: [DatePipe, RouterLink, LiveCharts],
+  template: `
+    <section class="page-head">
+      <div>
+        <p class="eyebrow">Sala de control</p>
+        <h1>{{ event()?.name || 'Control en directo' }}</h1>
+        <p class="muted">Aforo, ritmo de accesos y alertas de seguridad en tiempo real.</p>
+      </div>
+      <div class="live-head-actions">
+        <span class="live-badge" [class.pulse]="status() === 'live'" [attr.data-status]="status()">
+          {{ statusLabel() }}
+        </span>
+        @if (event(); as ev) {
+          <a class="ghost-btn" [routerLink]="['/eventos', ev.id]">Ficha del evento</a>
+        }
+      </div>
+    </section>
+
+    @if (metrics(); as data) {
+      <div class="zone-cards">
+        @for (zone of data.zones; track zone.zone_id) {
+          <article class="zone-card" [attr.data-tone]="tone(zone)">
+            <header>
+              <span class="swatch" [style.background]="zone.color_hex"></span>
+              <strong>{{ zone.name }}</strong>
+            </header>
+            <p class="zone-count">{{ zone.current_inside }} / {{ zone.capacity }}</p>
+            <div class="meter">
+              <span [style.width.%]="Math.min(zone.percent, 100)"></span>
+            </div>
+            <small>{{ zone.percent.toFixed(1) }}% · {{ toneLabel(zone) }}</small>
+          </article>
+        }
+      </div>
+
+      <app-live-charts [metrics]="data" />
+
+      <div class="split live-split">
+        <section class="card">
+          <div class="section-head">
+            <h2>Lecturas en puerta</h2>
+            <div class="filter-pills">
+              <button type="button" class="ghost-btn" [class.active]="filter() === 'todos'" (click)="filter.set('todos')">Todas</button>
+              <button type="button" class="ghost-btn" [class.active]="filter() === 'granted'" (click)="filter.set('granted')">Concedidas</button>
+              <button type="button" class="ghost-btn" [class.active]="filter() === 'rechazos'" (click)="filter.set('rechazos')">Rechazos</button>
+            </div>
+          </div>
+          <ul class="stack-list live-feed">
+            @for (log of filteredFeed(); track log.id) {
+              <li>
+                <div>
+                  <strong>{{ resultLabel(log.result) }}</strong>
+                  <small>{{ log.reason }}</small>
+                </div>
+                <small>{{ log.scannedAt | date: 'HH:mm:ss' }}</small>
+              </li>
+            } @empty {
+              <li class="muted">Aún no hay lecturas en este filtro.</li>
+            }
+          </ul>
+        </section>
+
+        <section class="card">
+          <h2>Alertas de seguridad</h2>
+          <ul class="stack-list">
+            @for (alert of data.alerts; track alert.id) {
+              <li>
+                <div>
+                  <strong>{{ alert.kind === 'cloning_attempt' ? 'Posible clonado' : 'Aforo alto' }}</strong>
+                  <small>{{ alert.message }}</small>
+                </div>
+                <small>{{ alert.created_at | date: 'HH:mm:ss' }}</small>
+              </li>
+            } @empty {
+              <li class="muted">Sin alertas activas.</li>
+            }
+          </ul>
+          <h3 class="subhead">Rendimiento por puerta</h3>
+          <ul class="stack-list">
+            @for (gate of data.gates; track gate.gate_id) {
+              <li>
+                <div>
+                  <strong>{{ gate.name }}</strong>
+                  <small>{{ gate.granted }} concedidas · {{ gate.rejected }} rechazos</small>
+                </div>
+                <small>{{ gate.total }}</small>
+              </li>
+            }
+          </ul>
+        </section>
+      </div>
+    } @else {
+      <section class="card muted">Cargando métricas en directo…</section>
+    }
+  `,
+})
+export class ControlPage implements OnInit, OnDestroy {
+  private readonly catalog = inject(CatalogService);
+  private readonly route = inject(ActivatedRoute);
+
+  readonly event = signal<EventItem | null>(null);
+  readonly metrics = signal<LiveMetrics | null>(null);
+  readonly status = signal<StreamStatus>('connecting');
+  readonly filter = signal<FeedFilter>('todos');
+  readonly Math = Math;
+
+  private stream: LiveStreamHandle | null = null;
+  private refreshTimer: number | null = null;
+
+  readonly filteredFeed = computed(() => {
+    const logs = this.metrics()?.recent_scans ?? [];
+    const filter = this.filter();
+    if (filter === 'granted') {
+      return logs.filter((log) => log.result === 'granted');
+    }
+    if (filter === 'rechazos') {
+      return logs.filter((log) => log.result !== 'granted');
+    }
+    return logs;
+  });
+
+  statusLabel(): string {
+    switch (this.status()) {
+      case 'live':
+        return 'EN DIRECTO';
+      case 'reconnecting':
+        return 'RECONECTANDO';
+      case 'offline':
+        return 'SIN CONEXIÓN';
+      default:
+        return 'CONECTANDO';
+    }
+  }
+
+  tone(zone: ZoneOccupancy): string {
+    return occupancyTone(zone.percent);
+  }
+
+  toneLabel(zone: ZoneOccupancy): string {
+    const tone = occupancyTone(zone.percent);
+    if (tone === 'red') {
+      return 'Crítico';
+    }
+    if (tone === 'amber') {
+      return 'Atención';
+    }
+    return 'Normal';
+  }
+
+  resultLabel(result: string): string {
+    return ACCESS_RESULT_LABEL[result] ?? REJECTION_LABEL[result] ?? result;
+  }
+
+  async ngOnInit(): Promise<void> {
+    try {
+      const events = await this.catalog.listEvents();
+      const wanted = this.route.snapshot.paramMap.get('id');
+      const current =
+        events.find((item) => item.id === wanted) ??
+        events.find((item) => item.status === 'live') ??
+        events[0] ??
+        null;
+      this.event.set(current);
+      if (!current) {
+        return;
+      }
+      await this.reloadMetrics(current.id);
+      this.stream = connectLiveStream(
+        current.id,
+        (event) => this.onStream(event.type, event.payload),
+        (status) => this.status.set(status),
+      );
+      this.refreshTimer = window.setInterval(() => void this.reloadMetrics(current.id), 8000);
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.stream?.close();
+    if (this.refreshTimer !== null) {
+      window.clearInterval(this.refreshTimer);
+    }
+  }
+
+  private onStream(type: string, payload: Record<string, unknown>): void {
+    if (type === 'security_alert') {
+      const alert = payload as unknown as SecurityAlert;
+      toast.warning(alert.message || 'Alerta de seguridad');
+    }
+    const eventId = this.event()?.id;
+    if (eventId && type !== 'heartbeat') {
+      void this.reloadMetrics(eventId);
+    }
+  }
+
+  private async reloadMetrics(eventId: string): Promise<void> {
+    try {
+      const metrics = await this.catalog.metrics(eventId);
+      this.metrics.set({
+        ...metrics,
+        recent_scans: (metrics.recent_scans ?? []).map((log) => this.normalizeLog(log)),
+      });
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  private normalizeLog(log: AccessLog | Record<string, unknown>): AccessLog {
+    const raw = log as Record<string, unknown>;
+    return {
+      id: String(raw['id'] ?? ''),
+      eventId: String(raw['eventId'] ?? raw['event_id'] ?? ''),
+      ticketId: (raw['ticketId'] ?? raw['ticket_id'] ?? null) as string | null,
+      gateId: String(raw['gateId'] ?? raw['gate_id'] ?? ''),
+      operatorId: (raw['operatorId'] ?? raw['operator_id'] ?? null) as string | null,
+      action: (raw['action'] as AccessLog['action']) ?? 'entry',
+      result: String(raw['result'] ?? ''),
+      reason: String(raw['reason'] ?? ''),
+      scannedAt: String(raw['scannedAt'] ?? raw['scanned_at'] ?? ''),
+    };
+  }
+}

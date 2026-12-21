@@ -9,6 +9,8 @@ import {
   OfflineScanInput,
   OfflineScanResult,
   QrToken,
+  LiveMetrics,
+  RushSummary,
   SearchCatalog,
   Ticket,
   TicketPass,
@@ -112,5 +114,25 @@ export class CatalogService {
 
   search(): Promise<SearchCatalog> {
     return this.api.get<SearchCatalog>('/api/v1/search');
+  }
+
+  metrics(eventId: string): Promise<LiveMetrics> {
+    return this.api.get<LiveMetrics>(`/api/v1/events/${eventId}/metrics`);
+  }
+
+  simulateRush(eventId: string): Promise<RushSummary> {
+    return this.api.post<RushSummary>(`/api/v1/events/${eventId}/simulate-rush`);
+  }
+
+  demoStatus(): Promise<{ enabled: boolean; demo_mode: boolean }> {
+    return this.api.get<{ enabled: boolean; demo_mode: boolean }>('/api/v1/demo/status');
+  }
+
+  demoReset(): Promise<{ ok: boolean }> {
+    return this.api.post<{ ok: boolean }>('/api/v1/demo/reset');
+  }
+
+  expiredToken(ticketId: string): Promise<{ payload: string }> {
+    return this.api.get<{ payload: string }>(`/api/v1/demo/tickets/${ticketId}/expired-token`);
   }
 }
