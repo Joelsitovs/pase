@@ -1,0 +1,49 @@
+{
+  "name": "web",
+  "version": "0.0.0",
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test",
+    "lint": "ng lint"
+  },
+  "private": true,
+  "packageManager": "npm@10.9.9",
+  "dependencies": {
+    "@angular/cdk": "^21.2.14",
+    "@angular/common": "^21.2.0",
+    "@angular/compiler": "^21.2.0",
+    "@angular/core": "^21.2.0",
+    "@angular/forms": "^21.2.0",
+    "@angular/platform-browser": "^21.2.0",
+    "@angular/router": "^21.2.0",
+    "@spartan-ng/brain": "^1.11.3",
+    "@tailwindcss/postcss": "^4.3.5",
+    "echarts": "^6.1.0",
+    "fuse.js": "^7.5.0",
+    "lucide-angular": "^0.577.0",
+    "ngx-echarts": "^21.0.0",
+    "ngx-sonner": "^3.1.0",
+    "postcss": "^8.5.35",
+    "rxjs": "~7.8.0",
+    "tailwindcss": "^4.3.5",
+    "tslib": "^2.3.0",
+    "tw-animate-css": "^1.5.0"
+  },
+  "devDependencies": {
+    "@angular-eslint/builder": "^21.4.0",
+    "@angular/build": "^21.2.34",
+    "@angular/cli": "^21.2.34",
+    "@angular/compiler-cli": "^21.2.0",
+    "@eslint/js": "^10.0.1",
+    "angular-eslint": "^21.4.0",
+    "eslint": "^9.39.5",
+    "jsdom": "^28.0.0",
+    "prettier": "^3.8.1",
+    "typescript": "~5.9.2",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^4.0.8"
+  }
+}
