@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { loginAs, resetDemo } from './helpers';
+import { loginAs, resetDemo, selectNochePass } from './helpers';
 
 test('cesión de entrada invalida de inmediato el QR del titular anterior', async ({ page }) => {
   await loginAs(page, 'Lucía Méndez');
@@ -7,12 +7,7 @@ test('cesión de entrada invalida de inmediato el QR del titular anterior', asyn
 
   await page.getByRole('button', { name: 'Salir' }).click();
   await loginAs(page, 'Sofía Ruiz');
-  await expect(page.getByRole('heading', { name: 'Tu entrada en directo' })).toBeVisible();
-  const nochePass = page.getByRole('button', { name: /Noche Sonora Madrid 2026/ });
-  if (await nochePass.count()) {
-    await nochePass.click();
-  }
-  await expect(page.getByRole('heading', { name: 'Noche Sonora Madrid 2026' })).toBeVisible();
+  await selectNochePass(page);
 
   await expect(page.locator('.token-preview')).toContainText('PASE1.');
   const captured = (await page.locator('.token-preview').innerText()).trim();

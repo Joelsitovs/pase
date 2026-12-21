@@ -46,6 +46,20 @@ type SecurityAlert struct {
 	CreatedAt time.Time  `json:"created_at"`
 }
 
+type GateBottleneck struct {
+	GateID              uuid.UUID  `json:"gate_id"`
+	GateName            string     `json:"gate_name"`
+	GateCode            string     `json:"gate_code"`
+	Reason              string     `json:"reason"`
+	Scans               int        `json:"scans"`
+	Rejections          int        `json:"rejections"`
+	PausedAttempts      int        `json:"paused_attempts"`
+	AlternativeGateID   *uuid.UUID `json:"alternative_gate_id,omitempty"`
+	AlternativeGateName string     `json:"alternative_gate_name,omitempty"`
+	AlternativeGateCode string     `json:"alternative_gate_code,omitempty"`
+	Recommendation      string     `json:"recommendation"`
+}
+
 type LiveMetrics struct {
 	EventID     uuid.UUID          `json:"event_id"`
 	GeneratedAt time.Time          `json:"generated_at"`
@@ -53,6 +67,7 @@ type LiveMetrics struct {
 	Timeline    []TimelineBucket   `json:"timeline"`
 	Rejections  map[string]int     `json:"rejections"`
 	Gates       []GateThroughput   `json:"gates"`
+	Bottlenecks []GateBottleneck   `json:"bottlenecks"`
 	Alerts      []SecurityAlert    `json:"alerts"`
 	RecentScans []domain.AccessLog `json:"recent_scans"`
 }
@@ -66,6 +81,9 @@ type MetricsStore interface {
 	RejectionBreakdown(ctx context.Context, eventID uuid.UUID) (map[string]int, error)
 	GateThroughput(ctx context.Context, eventID uuid.UUID) ([]GateThroughput, error)
 	CountExpiredAttempts(ctx context.Context, ticketID uuid.UUID, since time.Time) (int, error)
+	CountGateScansSince(ctx context.Context, gateID uuid.UUID, since time.Time) (int, error)
+	CountGateRejectionsSince(ctx context.Context, gateID uuid.UUID, since time.Time) (int, error)
+	CountGatePausedAttemptsSince(ctx context.Context, gateID uuid.UUID, since time.Time) (int, error)
 	GetEventByID(ctx context.Context, id uuid.UUID) (domain.Event, error)
 	GetGateByID(ctx context.Context, id uuid.UUID) (domain.Gate, error)
 	GetZoneByID(ctx context.Context, id uuid.UUID) (domain.Zone, error)
@@ -131,9 +149,10 @@ func (s *LiveService) Metrics(ctx context.Context, actor domain.User, eventID uu
 		return LiveMetrics{}, err
 	}
 	alerts := s.collectAlerts(ctx, eventID, occupancy)
+	bottlenecks := s.DetectBottlenecks(ctx, eventID)
 	return LiveMetrics{
 		EventID: eventID, GeneratedAt: now, Zones: occupancy, Timeline: timeline,
-		Rejections: rejections, Gates: gates, Alerts: alerts, RecentScans: logs,
+		Rejections: rejections, Gates: gates, Bottlenecks: bottlenecks, Alerts: alerts, RecentScans: logs,
 	}, nil
 }
 
@@ -198,6 +217,96 @@ func (s *LiveService) AfterValidation(ctx context.Context, outcome domain.Valida
 			ZoneID:  &zoneID, CreatedAt: s.clock.Now(),
 		})
 	}
+
+	for _, bottleneck := range s.DetectBottlenecks(ctx, eventID) {
+		if bottleneck.GateID != outcome.Log.GateID {
+			continue
+		}
+		s.hub.Publish(eventID, realtime.Message{Type: realtime.EventGateBottleneck, Payload: bottleneck})
+	}
+}
+
+const (
+	bottleneckWindow         = 25 * time.Second
+	bottleneckScanBurst      = 10
+	bottleneckRejectionSpike = 4
+)
+
+type gateLoad struct {
+	gate           domain.Gate
+	scans          int
+	rejections     int
+	pausedAttempts int
+}
+
+func (s *LiveService) DetectBottlenecks(ctx context.Context, eventID uuid.UUID) []GateBottleneck {
+	gates, err := s.store.ListGatesByEvent(ctx, eventID)
+	if err != nil {
+		return []GateBottleneck{}
+	}
+	since := s.clock.Now().Add(-bottleneckWindow)
+	loads := make([]gateLoad, 0, len(gates))
+	for _, gate := range gates {
+		scans, _ := s.store.CountGateScansSince(ctx, gate.ID, since)
+		rejections, _ := s.store.CountGateRejectionsSince(ctx, gate.ID, since)
+		pausedAttempts, _ := s.store.CountGatePausedAttemptsSince(ctx, gate.ID, since)
+		loads = append(loads, gateLoad{gate: gate, scans: scans, rejections: rejections, pausedAttempts: pausedAttempts})
+	}
+
+	out := make([]GateBottleneck, 0)
+	for _, item := range loads {
+		reason := ""
+		switch {
+		case item.gate.Paused() && (item.scans > 0 || item.pausedAttempts > 0):
+			reason = "paused_traffic"
+		case item.rejections >= bottleneckRejectionSpike:
+			reason = "rejection_spike"
+		case item.scans >= bottleneckScanBurst:
+			reason = "scan_burst"
+		}
+		if reason == "" {
+			continue
+		}
+		alt := pickAlternativeGate(item.gate.ID, loads)
+		rec := GateBottleneck{
+			GateID: item.gate.ID, GateName: item.gate.Name, GateCode: item.gate.Code,
+			Reason: reason, Scans: item.scans, Rejections: item.rejections, PausedAttempts: item.pausedAttempts,
+		}
+		if alt != nil {
+			id := alt.gate.ID
+			rec.AlternativeGateID = &id
+			rec.AlternativeGateName = alt.gate.Name
+			rec.AlternativeGateCode = alt.gate.Code
+			rec.Recommendation = fmt.Sprintf("Desvía a los asistentes hacia %s (%s), que está abierta y con menor carga.", alt.gate.Name, alt.gate.Code)
+		} else {
+			rec.Recommendation = "No hay otra puerta abierta con menor carga. Reanuda o refuerza el control en esta puerta."
+		}
+		switch reason {
+		case "paused_traffic":
+			rec.Recommendation = "La puerta está pausada y sigue llegando tráfico. " + rec.Recommendation
+		case "rejection_spike":
+			rec.Recommendation = "Hay un pico de rechazos en esta puerta. " + rec.Recommendation
+		default:
+			rec.Recommendation = "La puerta está saturada por una ráfaga de lecturas. " + rec.Recommendation
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+func pickAlternativeGate(current uuid.UUID, loads []gateLoad) *gateLoad {
+	var best *gateLoad
+	for i := range loads {
+		item := loads[i]
+		if item.gate.ID == current || item.gate.Paused() {
+			continue
+		}
+		if best == nil || item.scans < best.scans || (item.scans == best.scans && item.rejections < best.rejections) {
+			copyItem := item
+			best = &copyItem
+		}
+	}
+	return best
 }
 
 func (s *LiveService) ResetAlerts(eventID uuid.UUID) {

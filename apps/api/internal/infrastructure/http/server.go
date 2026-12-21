@@ -9,6 +9,7 @@ import (
 	"github.com/Joelsitovs/pase/apps/api/internal/application"
 	"github.com/Joelsitovs/pase/apps/api/internal/domain"
 	"github.com/Joelsitovs/pase/apps/api/internal/observability"
+	"github.com/Joelsitovs/pase/apps/api/internal/ratelimit"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -23,26 +24,72 @@ type Config struct {
 	DemoMode             bool
 	WebhookSigningSecret string
 	MagicLinkSecret      string
+	RateLimitEnabled     bool
+	ScanRateRPS          float64
+	ScanRateBurst        float64
+	MagicRateRPS         float64
+	MagicRateBurst       float64
 }
 
 type Server struct {
-	cfg       Config
-	pool      *pgxpool.Pool
-	auth      *application.AuthService
-	catalog   *application.CatalogService
-	validate  application.AccessValidator
-	live      *application.LiveService
-	demo      *application.DemoService
-	webhooks  *application.WebhookService
-	audit     *application.AuditService
-	transfers *application.TransferService
-	security  *application.SecurityService
-	passes    *application.PassService
-	metrics   *observability.Registry
+	cfg          Config
+	pool         *pgxpool.Pool
+	auth         *application.AuthService
+	catalog      *application.CatalogService
+	validate     application.AccessValidator
+	live         *application.LiveService
+	demo         *application.DemoService
+	webhooks     *application.WebhookService
+	audit        *application.AuditService
+	transfers    *application.TransferService
+	security     *application.SecurityService
+	passes       *application.PassService
+	metrics      *observability.Registry
+	scanLimiter  *ratelimit.Limiter
+	magicLimiter *ratelimit.Limiter
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
-	return &Server{cfg: cfg, pool: pool, auth: auth, catalog: catalog, validate: validate, metrics: observability.New()}
+	s := &Server{cfg: cfg, pool: pool, auth: auth, catalog: catalog, validate: validate, metrics: observability.New()}
+	s.configureRateLimiters()
+	return s
+}
+
+func (s *Server) configureRateLimiters() {
+	if !s.cfg.RateLimitEnabled && s.cfg.ScanRateRPS == 0 && s.cfg.MagicRateRPS == 0 {
+		// Generous defaults so E2E, simulate-rush HTTP clients and k6 do not trip 429s.
+		s.cfg.RateLimitEnabled = true
+		s.cfg.ScanRateRPS = 200
+		s.cfg.ScanRateBurst = 400
+		s.cfg.MagicRateRPS = 80
+		s.cfg.MagicRateBurst = 160
+	}
+	if !s.cfg.RateLimitEnabled {
+		s.scanLimiter = nil
+		s.magicLimiter = nil
+		return
+	}
+	if s.cfg.ScanRateRPS <= 0 {
+		s.cfg.ScanRateRPS = 200
+	}
+	if s.cfg.ScanRateBurst <= 0 {
+		s.cfg.ScanRateBurst = 400
+	}
+	if s.cfg.MagicRateRPS <= 0 {
+		s.cfg.MagicRateRPS = 80
+	}
+	if s.cfg.MagicRateBurst <= 0 {
+		s.cfg.MagicRateBurst = 160
+	}
+	s.scanLimiter = ratelimit.New(s.cfg.ScanRateRPS, s.cfg.ScanRateBurst)
+	s.magicLimiter = ratelimit.New(s.cfg.MagicRateRPS, s.cfg.MagicRateBurst)
+}
+
+func (s *Server) WithRateLimit(scan, magic *ratelimit.Limiter) *Server {
+	s.scanLimiter = scan
+	s.magicLimiter = magic
+	s.cfg.RateLimitEnabled = scan != nil || magic != nil
+	return s
 }
 
 func (s *Server) WithObservability(metrics *observability.Registry) *Server {
@@ -100,9 +147,9 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/integrations/webhooks/tickets", s.ingestWebhook)
 		r.Get("/transfers/{token}", s.previewTransfer)
 		r.Post("/transfers/{token}/accept", s.acceptTransfer)
-		r.Get("/pass/magic/{token}", s.magicPass)
-		r.Get("/pass/magic/{token}/qr-token", s.magicQRToken)
-		r.Get("/pass/magic/{token}/receipt.pdf", s.magicReceiptPDF)
+		r.Get("/pass/magic/{token}", s.limitMagic(s.magicPass))
+		r.Get("/pass/magic/{token}/qr-token", s.limitMagic(s.magicQRToken))
+		r.Get("/pass/magic/{token}/receipt.pdf", s.limitMagic(s.magicReceiptPDF))
 
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireAuth)
@@ -124,8 +171,9 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/gates/{gateID}", s.getGate)
 			r.Patch("/gates/{gateID}", s.updateGate)
 			r.Delete("/gates/{gateID}", s.deleteGate)
-			r.Post("/gates/{gateID}/validate", s.validateGate)
-			r.Post("/gates/{gateID}/sync-offline", s.syncOffline)
+			r.Post("/gates/{gateID}/validate", s.limitScan(s.validateGate))
+			r.Post("/gates/{gateID}/sync-offline", s.limitScan(s.syncOffline))
+			r.Post("/scans", s.limitScanBody(s.scanAlias))
 			r.Post("/gates/{gateID}/pause", s.pauseGate)
 			r.Post("/gates/{gateID}/resume", s.resumeGate)
 
@@ -149,6 +197,8 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/events/{eventID}/audit/export.csv", s.exportAuditCSV)
 			r.Get("/events/{eventID}/webhooks", s.listWebhooks)
 			r.Post("/events/{eventID}/webhooks/simulate", s.simulateWebhook)
+			r.Get("/integrations/webhooks/signing-secret", s.webhookSecretStatus)
+			r.Post("/integrations/webhooks/signing-secret/rotate", s.rotateWebhookSecret)
 			r.Get("/events/{eventID}/metrics", s.eventMetrics)
 			r.Get("/observability/summary", s.observabilitySummary)
 			r.Get("/events/{eventID}/stream", s.eventStream)

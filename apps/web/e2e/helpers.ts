@@ -19,3 +19,17 @@ export async function resetDemo(page: Page): Promise<void> {
   });
   expect(response.ok()).toBeTruthy();
 }
+
+export async function waitForPassReady(page: Page): Promise<void> {
+  await expect(page.getByRole('heading', { name: 'Tu entrada en directo' })).toBeVisible();
+  await expect(page.locator('.wallet-pass')).toBeVisible();
+}
+
+export async function selectNochePass(page: Page): Promise<void> {
+  await waitForPassReady(page);
+  const nochePass = page.getByRole('button', { name: /Noche Sonora Madrid 2026/ });
+  if (await nochePass.count()) {
+    await nochePass.click();
+  }
+  await expect(page.getByRole('heading', { name: 'Noche Sonora Madrid 2026' })).toBeVisible();
+}

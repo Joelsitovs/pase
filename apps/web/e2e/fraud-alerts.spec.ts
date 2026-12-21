@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { loginAs, resetDemo } from './helpers';
+import { loginAs, resetDemo, selectNochePass } from './helpers';
 
 test('alerta de fraude en directo, pausa de puerta y revocación inmediata', async ({ page }) => {
   await loginAs(page, 'Lucía Méndez');
@@ -33,11 +33,7 @@ test('alerta de fraude en directo, pausa de puerta y revocación inmediata', asy
 
   await page.getByRole('button', { name: 'Salir' }).click();
   await loginAs(page, 'Sofía Ruiz');
-  await expect(page.getByRole('heading', { name: 'Tu entrada en directo' })).toBeVisible();
-  const nochePass = page.getByRole('button', { name: /Noche Sonora Madrid 2026/ });
-  if (await nochePass.count()) {
-    await nochePass.click();
-  }
+  await selectNochePass(page);
   await expect(page.getByText('Entrada revocada — acceso bloqueado')).toBeVisible();
 
   await page.getByRole('button', { name: 'Salir' }).click();

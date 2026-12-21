@@ -60,6 +60,7 @@ func TestQuantilesRejectionRateAndPrometheusOutput(t *testing.T) {
 		`pase_gate_validations_total{action="entry",result="granted"} 3`,
 		`pase_gate_validations_total{action="exit",result="rejected_already_used"} 1`,
 		"pase_sse_active_connections",
+		"pase_rate_limited_requests_total",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Fatalf("missing %q in\n%s", needle, text)

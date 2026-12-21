@@ -19,6 +19,9 @@ La cookie de sesión se llama `__session`. Firebase Hosting reenvía esa cookie 
 - `WEB_ORIGIN`: origen HTTPS de `pase-web-demo`
 - `DEMO_MODE=true` en la demo pública, para el Modo Evento en Directo, el reinicio de semilla y la simulación de webhooks firmados
 - `WEBHOOK_SIGNING_SECRET`: secreto HMAC de las ticketeras. Vacío en producción real si no hay integración; nunca se guarda en git
+- `WEBHOOK_SIGNING_SECRET_PREVIOUS`: secreto anterior durante la ventana de gracia de una rotación
+- `WEBHOOK_SECRET_GRACE_SECONDS`: duración de esa ventana (3600 por defecto)
+- `RATE_LIMIT_ENABLED`, `RATE_LIMIT_SCAN_RPS`, `RATE_LIMIT_SCAN_BURST`, `RATE_LIMIT_MAGIC_RPS`, `RATE_LIMIT_MAGIC_BURST`: cubo de tokens por puerta/IP y por IP del enlace mágico
 - `MIGRATIONS_DIR` y `OPENAPI_PATH` ya van en la imagen
 
 `GET /livez` y `GET /readyz` son las sondas de Cloud Run.

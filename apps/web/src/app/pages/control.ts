@@ -14,6 +14,7 @@ import {
   FRAUD_ALERT_LABEL,
   FraudAlert,
   Gate,
+  GateBottleneck,
   LiveMetrics,
   ObservabilitySummary,
   gateIsPaused,
@@ -24,12 +25,14 @@ import {
 } from '../core/models';
 import { formatEs, formatMs, formatOccupancy, formatPct } from '../core/format';
 import { LiveCharts } from './live-charts';
+import { VenueMap } from './venue-map';
+import { GatePulse, buildVenueGates, buildVenueZones } from '../core/venue-map';
 
 type FeedFilter = 'todos' | 'granted' | 'rechazos';
 
 @Component({
   selector: 'app-control',
-  imports: [DatePipe, RouterLink, LiveCharts],
+  imports: [DatePipe, RouterLink, LiveCharts, VenueMap],
   template: `
     <section class="page-head">
       <div>
@@ -126,6 +129,16 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
           }
         </ul>
       </section>
+
+      <app-venue-map
+        [zones]="venueZones()"
+        [gates]="venueGates()"
+        [bottlenecks]="bottlenecks()"
+        [canControl]="auth.isOrganizer()"
+        [busy]="busy()"
+        (pauseGate)="pauseGate($event)"
+        (resumeGate)="resumeGate($event)"
+      />
 
       <section class="live-block">
         <div class="section-head">
@@ -284,6 +297,10 @@ export class ControlPage implements OnDestroy {
   readonly status = signal<StreamStatus>('connecting');
   readonly filter = signal<FeedFilter>('todos');
   readonly busy = signal(false);
+  readonly pulses = signal<Record<string, GatePulse>>({});
+  readonly venueZones = computed(() => buildVenueZones(this.metrics()));
+  readonly venueGates = computed(() => buildVenueGates(this.gates(), this.metrics(), this.pulses()));
+  readonly bottlenecks = computed(() => (this.metrics()?.bottlenecks ?? []) as GateBottleneck[]);
   readonly Math = Math;
   readonly formatEs = formatEs;
   readonly formatOccupancy = formatOccupancy;
@@ -503,6 +520,20 @@ export class ControlPage implements OnDestroy {
   private onStream(type: string, payload: Record<string, unknown>): void {
     if (type === 'security_alert' || type === 'alert_created' || type === 'alert_updated') {
       toast.warning(String(payload['title'] ?? payload['message'] ?? 'Alerta de seguridad'));
+    }
+    if (type === 'access_validated') {
+      const gateId = String(payload['gate_id'] ?? payload['gateId'] ?? '');
+      const granted = String(payload['result'] ?? '') === 'granted';
+      if (gateId) {
+        this.pulses.update((current) => ({ ...current, [gateId]: granted ? 'granted' : 'rejected' }));
+        window.setTimeout(() => {
+          this.pulses.update((current) => {
+            const next = { ...current };
+            delete next[gateId];
+            return next;
+          });
+        }, 1400);
+      }
     }
     const eventId = this.event()?.id;
     if (eventId && type !== 'heartbeat') {
