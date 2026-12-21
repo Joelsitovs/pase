@@ -207,6 +207,12 @@ func Apply(ctx context.Context, store *postgres.Store) error {
 	if _, err := store.Pool().Exec(ctx, `DELETE FROM webhook_deliveries WHERE event_id IN ($1,$2)`, noche.ID, costa.ID); err != nil {
 		return err
 	}
+	if _, err := store.Pool().Exec(ctx, `
+		DELETE FROM ticket_transfers
+		WHERE ticket_id IN (SELECT id FROM tickets WHERE event_id IN ($1,$2))
+	`, noche.ID, costa.ID); err != nil {
+		return err
+	}
 
 	tickets := map[string]domain.Ticket{}
 	for _, h := range holders {
@@ -233,6 +239,10 @@ func Apply(ctx context.Context, store *postgres.Store) error {
 		if err != nil {
 			return err
 		}
+		if _, err := store.Pool().Exec(ctx, `UPDATE tickets SET totp_secret=$2 WHERE id=$1`, ticket.ID, secret); err != nil {
+			return err
+		}
+		ticket.TOTPSecret = secret
 		tickets[h.ref] = ticket
 	}
 

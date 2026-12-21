@@ -24,15 +24,16 @@ type Config struct {
 }
 
 type Server struct {
-	cfg      Config
-	pool     *pgxpool.Pool
-	auth     *application.AuthService
-	catalog  *application.CatalogService
-	validate application.AccessValidator
-	live     *application.LiveService
-	demo     *application.DemoService
-	webhooks *application.WebhookService
-	audit    *application.AuditService
+	cfg       Config
+	pool      *pgxpool.Pool
+	auth      *application.AuthService
+	catalog   *application.CatalogService
+	validate  application.AccessValidator
+	live      *application.LiveService
+	demo      *application.DemoService
+	webhooks  *application.WebhookService
+	audit     *application.AuditService
+	transfers *application.TransferService
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
@@ -48,6 +49,11 @@ func (s *Server) WithLive(live *application.LiveService, demo *application.DemoS
 func (s *Server) WithIntegrations(webhooks *application.WebhookService, audit *application.AuditService) *Server {
 	s.webhooks = webhooks
 	s.audit = audit
+	return s
+}
+
+func (s *Server) WithTransfers(transfers *application.TransferService) *Server {
+	s.transfers = transfers
 	return s
 }
 
@@ -68,6 +74,8 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/auth/logout", s.logout)
 		r.Get("/auth/me", s.me)
 		r.Post("/integrations/webhooks/tickets", s.ingestWebhook)
+		r.Get("/transfers/{token}", s.previewTransfer)
+		r.Post("/transfers/{token}/accept", s.acceptTransfer)
 
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireAuth)
@@ -98,8 +106,12 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tickets/{ticketID}", s.getTicket)
 			r.Post("/tickets/{ticketID}/revoke", s.revokeTicket)
 			r.Get("/tickets/{ticketID}/qr-token", s.qrToken)
+			r.Post("/tickets/{ticketID}/transfers", s.createTransfer)
+			r.Get("/tickets/{ticketID}/transfers", s.listTicketTransfers)
+			r.Post("/tickets/{ticketID}/transfers/{transferID}/cancel", s.cancelTransfer)
 
 			r.Get("/events/{eventID}/access-logs", s.listAccessLogs)
+			r.Get("/events/{eventID}/transfers", s.listEventTransfers)
 			r.Get("/events/{eventID}/audit", s.listAudit)
 			r.Get("/events/{eventID}/audit/export.csv", s.exportAuditCSV)
 			r.Get("/events/{eventID}/webhooks", s.listWebhooks)

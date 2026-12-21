@@ -62,7 +62,8 @@ func TestHealthAndLoginCookie(t *testing.T) {
 	demo := application.NewDemoService(true, store, validator, liveSvc, qr, seed.Resetter{Store: store}, clock)
 	webhooks := application.NewWebhookService(store, clock, "pase-test-webhook-secret", true)
 	audit := application.NewAuditService(store)
-	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret"}, pool, auth, catalog, validator).WithLive(liveSvc, demo).WithIntegrations(webhooks, audit)
+	transfers := application.NewTransferService(store, store, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret"}, pool, auth, catalog, validator).WithLive(liveSvc, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers)
 	h := srv.Handler()
 
 	livez := httptest.NewRecorder()
@@ -135,7 +136,8 @@ func setupAPI(t *testing.T) apiEnv {
 	demo := application.NewDemoService(true, store, validator, live, qr, seed.Resetter{Store: store}, clock)
 	webhooks := application.NewWebhookService(store, clock, "pase-test-webhook-secret", true)
 	audit := application.NewAuditService(store)
-	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit)
+	transfers := application.NewTransferService(store, store, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true, WebhookSigningSecret: "pase-test-webhook-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers)
 	return apiEnv{handler: srv.Handler(), store: store, qr: qr}
 }
 

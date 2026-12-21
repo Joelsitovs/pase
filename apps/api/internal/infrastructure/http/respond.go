@@ -38,6 +38,14 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusUnauthorized, errorBody{Error: "Firma HMAC no válida"})
 	case errors.Is(err, domain.ErrWebhookDisabled):
 		writeJSON(w, http.StatusServiceUnavailable, errorBody{Error: "La integración de webhooks no está configurada"})
+	case errors.Is(err, domain.ErrTicketNotTransferable):
+		writeJSON(w, http.StatusConflict, errorBody{Error: "Este billete no se puede ceder"})
+	case errors.Is(err, domain.ErrPendingTransfer):
+		writeJSON(w, http.StatusConflict, errorBody{Error: "Ya hay una cesión pendiente para este billete"})
+	case errors.Is(err, domain.ErrTransferNotPending):
+		writeJSON(w, http.StatusConflict, errorBody{Error: "La cesión ya no está pendiente"})
+	case errors.Is(err, domain.ErrTransferExpired):
+		writeJSON(w, http.StatusConflict, errorBody{Error: "La cesión ha caducado"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, errorBody{Error: "Error interno"})
 	}

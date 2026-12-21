@@ -28,3 +28,17 @@ func NewTicketSecret() ([]byte, error) {
 	}
 	return secret, nil
 }
+
+func NewTransferToken() (plain string, hash string, err error) {
+	buf := make([]byte, 32)
+	if _, err = rand.Read(buf); err != nil {
+		return "", "", fmt.Errorf("transfer token: %w", err)
+	}
+	plain = hex.EncodeToString(buf)
+	return plain, HashToken(plain), nil
+}
+
+func SecretFingerprint(secret []byte) string {
+	sum := sha256.Sum256(secret)
+	return hex.EncodeToString(sum[:6])
+}

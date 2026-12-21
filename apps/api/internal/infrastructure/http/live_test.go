@@ -231,7 +231,8 @@ func TestDemoEndpointsDisabledWithoutDemoMode(t *testing.T) {
 	demo := application.NewDemoService(false, store, validator, live, qr, seed.Resetter{Store: store}, clock)
 	webhooks := application.NewWebhookService(store, clock, "", false)
 	audit := application.NewAuditService(store)
-	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit)
+	transfers := application.NewTransferService(store, store, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers)
 	if err := seed.Apply(ctx, store); err != nil {
 		t.Fatal(err)
 	}
