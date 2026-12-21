@@ -21,6 +21,7 @@ type Config struct {
 	WebOrigin            string
 	DemoMode             bool
 	WebhookSigningSecret string
+	MagicLinkSecret      string
 }
 
 type Server struct {
@@ -35,6 +36,7 @@ type Server struct {
 	audit     *application.AuditService
 	transfers *application.TransferService
 	security  *application.SecurityService
+	passes    *application.PassService
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
@@ -63,6 +65,11 @@ func (s *Server) WithSecurity(security *application.SecurityService) *Server {
 	return s
 }
 
+func (s *Server) WithPasses(passes *application.PassService) *Server {
+	s.passes = passes
+	return s
+}
+
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -82,6 +89,9 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/integrations/webhooks/tickets", s.ingestWebhook)
 		r.Get("/transfers/{token}", s.previewTransfer)
 		r.Post("/transfers/{token}/accept", s.acceptTransfer)
+		r.Get("/pass/magic/{token}", s.magicPass)
+		r.Get("/pass/magic/{token}/qr-token", s.magicQRToken)
+		r.Get("/pass/magic/{token}/receipt.pdf", s.magicReceiptPDF)
 
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireAuth)
@@ -114,6 +124,8 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tickets/{ticketID}", s.getTicket)
 			r.Post("/tickets/{ticketID}/revoke", s.revokeTicket)
 			r.Get("/tickets/{ticketID}/qr-token", s.qrToken)
+			r.Post("/tickets/{ticketID}/magic-link", s.createMagicLink)
+			r.Get("/tickets/{ticketID}/receipt.pdf", s.ticketReceiptPDF)
 			r.Post("/tickets/{ticketID}/transfers", s.createTransfer)
 			r.Get("/tickets/{ticketID}/transfers", s.listTicketTransfers)
 			r.Post("/tickets/{ticketID}/transfers/{transferID}/cancel", s.cancelTransfer)
@@ -366,11 +378,23 @@ func (s *Server) listZones(w http.ResponseWriter, r *http.Request) {
 }
 
 type zoneBody struct {
-	Name         string `json:"name"`
-	Code         string `json:"code"`
-	Capacity     int    `json:"capacity"`
-	ColorHex     string `json:"colorHex"`
-	AllowReentry bool   `json:"allowReentry"`
+	ID            uuid.UUID            `json:"id"`
+	EventID       uuid.UUID            `json:"eventId"`
+	Name          string               `json:"name"`
+	Code          string               `json:"code"`
+	Capacity      int                  `json:"capacity"`
+	ColorHex      string               `json:"colorHex"`
+	AllowReentry  bool                 `json:"allowReentry"`
+	ReentryPolicy domain.ReentryPolicy `json:"reentryPolicy"`
+	MaxReentries  int                  `json:"maxReentries"`
+	CreatedAt     time.Time            `json:"createdAt"`
+}
+
+func (b zoneBody) toInput() application.ZoneInput {
+	return application.ZoneInput{
+		Name: b.Name, Code: b.Code, Capacity: b.Capacity, ColorHex: b.ColorHex,
+		AllowReentry: b.AllowReentry, ReentryPolicy: b.ReentryPolicy, MaxReentries: b.MaxReentries,
+	}
 }
 
 func (s *Server) createZone(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +408,7 @@ func (s *Server) createZone(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	zone, err := s.catalog.CreateZone(r.Context(), userFrom(r), eventID, application.ZoneInput(body))
+	zone, err := s.catalog.CreateZone(r.Context(), userFrom(r), eventID, body.toInput())
 	if err != nil {
 		writeError(w, err)
 		return
@@ -403,7 +427,7 @@ func (s *Server) updateZone(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	zone, err := s.catalog.UpdateZone(r.Context(), userFrom(r), id, application.ZoneInput(body))
+	zone, err := s.catalog.UpdateZone(r.Context(), userFrom(r), id, body.toInput())
 	if err != nil {
 		writeError(w, err)
 		return

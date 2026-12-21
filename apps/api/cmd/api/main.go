@@ -30,6 +30,14 @@ func main() {
 		webhookSecret = ephemeralDemoSecret()
 		log.Print("WEBHOOK_SIGNING_SECRET vacío: se ha generado un secreto efímero solo para DEMO_MODE")
 	}
+	magicSecret := env("MAGIC_LINK_SECRET", "")
+	if magicSecret == "" && demoMode {
+		magicSecret = ephemeralDemoSecret()
+		log.Print("MAGIC_LINK_SECRET vacío: se ha generado un secreto efímero solo para DEMO_MODE")
+	}
+	if magicSecret == "" {
+		magicSecret = webhookSecret
+	}
 	skew := 1
 
 	ctx := context.Background()
@@ -64,7 +72,8 @@ func main() {
 	webhooks := application.NewWebhookService(store, clock, webhookSecret, demoMode)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security)
+	passes := application.NewPassService(catalog, clock, magicSecret)
+	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret, MagicLinkSecret: magicSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
 
 	httpServer := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
