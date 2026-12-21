@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Joelsitovs/pase/apps/api/internal/application"
 	"github.com/Joelsitovs/pase/apps/api/internal/domain"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -487,5 +488,96 @@ func (s *Store) CountInside(ctx context.Context, zoneID uuid.UUID) (int, error) 
 			LIMIT 1
 		  ), 'entry') = 'entry'
 	`, zoneID).Scan(&n)
+	return n, err
+}
+
+func (s *Store) AccessTimeline(ctx context.Context, eventID uuid.UUID, since time.Time) ([]application.TimelineBucket, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT date_trunc('minute', scanned_at) AS bucket,
+		       COUNT(*) FILTER (WHERE result = 'granted') AS granted,
+		       COUNT(*) FILTER (WHERE result <> 'granted') AS rejected
+		FROM access_logs
+		WHERE event_id=$1 AND scanned_at >= $2
+		GROUP BY 1
+		ORDER BY 1
+	`, eventID, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]application.TimelineBucket, 0)
+	for rows.Next() {
+		var b application.TimelineBucket
+		if err := rows.Scan(&b.Bucket, &b.Granted, &b.Rejected); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RejectionBreakdown(ctx context.Context, eventID uuid.UUID) (map[string]int, error) {
+	out := map[string]int{
+		string(domain.ResultRejectedExpiredQR):    0,
+		string(domain.ResultRejectedAlreadyUsed):  0,
+		string(domain.ResultRejectedWrongZone):    0,
+		string(domain.ResultRejectedRevoked):      0,
+		string(domain.ResultRejectedInvalidQR):    0,
+		string(domain.ResultRejectedCapacityFull): 0,
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT result, COUNT(*)
+		FROM access_logs
+		WHERE event_id=$1 AND result <> 'granted'
+		GROUP BY result
+	`, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var result string
+		var n int
+		if err := rows.Scan(&result, &n); err != nil {
+			return nil, err
+		}
+		out[result] = n
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GateThroughput(ctx context.Context, eventID uuid.UUID) ([]application.GateThroughput, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT g.id, g.name, g.code,
+		       COUNT(*) FILTER (WHERE l.result = 'granted') AS granted,
+		       COUNT(*) FILTER (WHERE l.result <> 'granted') AS rejected,
+		       COUNT(l.id) AS total
+		FROM gates g
+		LEFT JOIN access_logs l ON l.gate_id = g.id
+		WHERE g.event_id=$1
+		GROUP BY g.id, g.name, g.code
+		ORDER BY g.name
+	`, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]application.GateThroughput, 0)
+	for rows.Next() {
+		var g application.GateThroughput
+		if err := rows.Scan(&g.GateID, &g.Name, &g.Code, &g.Granted, &g.Rejected, &g.Total); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) CountExpiredAttempts(ctx context.Context, ticketID uuid.UUID, since time.Time) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM access_logs
+		WHERE ticket_id=$1 AND result='rejected_expired_qr' AND scanned_at >= $2
+	`, ticketID, since).Scan(&n)
 	return n, err
 }

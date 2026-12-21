@@ -13,6 +13,8 @@ import (
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
 	httpinfra "github.com/Joelsitovs/pase/apps/api/internal/infrastructure/http"
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/postgres"
+	"github.com/Joelsitovs/pase/apps/api/internal/realtime"
+	"github.com/Joelsitovs/pase/apps/api/internal/seed"
 )
 
 func main() {
@@ -20,6 +22,7 @@ func main() {
 	addr := env("HTTP_ADDR", ":8080")
 	cookieSecure := env("COOKIE_SECURE", "false") == "true"
 	webOrigin := env("WEB_ORIGIN", "http://localhost:4200")
+	demoMode := env("DEMO_MODE", "false") == "true"
 	skew := 1
 
 	ctx := context.Background()
@@ -47,7 +50,10 @@ func main() {
 		qr,
 	)
 	validator := postgres.NewValidator(store, qr)
-	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin}, pool, auth, catalog, validator)
+	hub := realtime.NewHub()
+	live := application.NewLiveService(store, hub, clock)
+	demo := application.NewDemoService(demoMode, store, validator, live, qr, seed.Resetter{Store: store}, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode}, pool, auth, catalog, validator).WithLive(live, demo)
 
 	httpServer := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -63,6 +69,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
+	hub.Close()
 }
 
 func env(key, fallback string) string {

@@ -154,15 +154,15 @@ type Ticket struct {
 }
 
 type AccessLog struct {
-	ID         uuid.UUID
-	EventID    uuid.UUID
-	TicketID   *uuid.UUID
-	GateID     uuid.UUID
-	OperatorID *uuid.UUID
-	Action     AccessAction
-	Result     AccessResult
-	Reason     string
-	ScannedAt  time.Time
+	ID         uuid.UUID    `json:"id"`
+	EventID    uuid.UUID    `json:"eventId"`
+	TicketID   *uuid.UUID   `json:"ticketId"`
+	GateID     uuid.UUID    `json:"gateId"`
+	OperatorID *uuid.UUID   `json:"operatorId"`
+	Action     AccessAction `json:"action"`
+	Result     AccessResult `json:"result"`
+	Reason     string       `json:"reason"`
+	ScannedAt  time.Time    `json:"scannedAt"`
 }
 
 type QRToken struct {
