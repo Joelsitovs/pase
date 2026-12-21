@@ -19,6 +19,7 @@ const SessionCookie = "__session"
 type Config struct {
 	CookieSecure bool
 	WebOrigin    string
+	DemoMode     bool
 }
 
 type Server struct {
@@ -27,10 +28,18 @@ type Server struct {
 	auth     *application.AuthService
 	catalog  *application.CatalogService
 	validate application.AccessValidator
+	live     *application.LiveService
+	demo     *application.DemoService
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
 	return &Server{cfg: cfg, pool: pool, auth: auth, catalog: catalog, validate: validate}
+}
+
+func (s *Server) WithLive(live *application.LiveService, demo *application.DemoService) *Server {
+	s.live = live
+	s.demo = demo
+	return s
 }
 
 func (s *Server) Handler() http.Handler {
@@ -79,6 +88,12 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tickets/{ticketID}/qr-token", s.qrToken)
 
 			r.Get("/events/{eventID}/access-logs", s.listAccessLogs)
+			r.Get("/events/{eventID}/metrics", s.eventMetrics)
+			r.Get("/events/{eventID}/stream", s.eventStream)
+			r.Post("/events/{eventID}/simulate-rush", s.simulateRush)
+			r.Get("/demo/status", s.demoStatus)
+			r.Post("/demo/reset", s.demoReset)
+			r.Get("/demo/tickets/{ticketID}/expired-token", s.demoExpiredToken)
 			r.Get("/search", s.search)
 		})
 	})
@@ -471,6 +486,9 @@ func (s *Server) validateGate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if s.live != nil {
+		s.live.AfterValidation(r.Context(), outcome)
+	}
 	resp := map[string]any{
 		"result": outcome.Result,
 		"action": outcome.Action,
@@ -532,6 +550,11 @@ func (s *Server) syncOffline(w http.ResponseWriter, r *http.Request) {
 		}
 		if item.Log != nil {
 			row["log"] = toAccessLogDTO(*item.Log)
+			if s.live != nil && item.Status == domain.OfflineReconciled {
+				s.live.AfterValidation(r.Context(), domain.ValidationOutcome{
+					Result: item.Result, Action: item.Action, Reason: item.Reason, Ticket: item.Ticket, Log: *item.Log,
+				})
+			}
 		}
 		out = append(out, row)
 	}

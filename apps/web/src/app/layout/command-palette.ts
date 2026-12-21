@@ -132,6 +132,22 @@ export class CommandPalette {
         subtitle: 'Validar entradas, salidas y cola sin conexión',
         route: '/scanner',
       });
+      actions.unshift({
+        id: 'go-control',
+        kind: 'acción',
+        title: 'Abrir sala de control en directo',
+        subtitle: 'Aforo, gráficas y alertas SSE',
+        route: '/control',
+      });
+    }
+    if (role === 'organizador') {
+      actions.unshift({
+        id: 'go-demo-live',
+        kind: 'acción',
+        title: 'Modo Evento en Directo',
+        subtitle: 'Pase rotativo, torno y avalancha de 50 accesos',
+        route: '/demo-live',
+      });
     }
     try {
       const data = await this.catalog.search();
