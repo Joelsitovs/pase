@@ -2,7 +2,7 @@
 
 Pase es una plataforma de ticketing y control de accesos en directo. Cada billete lleva un **QR rotativo anti-clonado**: el código cambia cada 15 segundos y una lectura simultánea del mismo billete nunca concede dos entradas.
 
-Esta entrega cierra el **Sprint 4**: observabilidad Prometheus, telemetría de latencia en la sala de control, prueba de carga `k6` reproducible y documentación final. Encima del **Sprint 3** (salidas, reentrada por zona, enlace mágico y PDF), el **Sprint 2** (alertas de fraude y bloqueo en directo), el **Sprint 1** (cesión segura con rotación del secreto TOTP) y el MVP de las fases 1–4 (API Go, pase móvil, sala SSE, webhooks HMAC, auditoría CSV y Playwright).
+Esta entrega cierra el **sprint final de pulido**: mapa SVG del recinto en directo, detección de cuellos de botella por puerta, límite de tasa, rotación dual del secreto HMAC y un escenario guiado de 30 segundos. Encima del **Sprint 4** (observabilidad Prometheus, telemetría y `k6`), el **Sprint 3** (salidas, reentrada, enlace mágico y PDF), el **Sprint 2** (alertas de fraude), el **Sprint 1** (cesión segura) y el MVP de las fases 1–4.
 
 Todos los eventos, recintos y personas de la semilla son ficticios.
 
@@ -18,6 +18,7 @@ Todos los eventos, recintos y personas de la semilla son ficticios.
 | Sprint 2 | Alertas `repeated_expired_qr`, `repeated_duplicate_attempt` y `gate_rejection_burst`; pausa de puerta y revocación |
 | Sprint 3 | Salidas, políticas de reentrada `none` / `limited` / `unlimited`, enlace mágico y comprobante PDF |
 | Sprint 4 | `/metrics` Prometheus, resumen JSON de latencia, indicador en `/control` y `/demo-live`, carga `k6` |
+| Sprint final | Mapa SVG en `/control` y `/demo-live`, cuello de botella por puerta, rate limit, rotación HMAC y escenario guiado |
 
 ## Arquitectura
 
@@ -134,6 +135,7 @@ sequenceDiagram
 - `pase_gate_validations_total{action,result}` — concesiones y rechazos
 - `pase_sse_active_connections` — altas al suscribir SSE y bajas al desconectar
 - `pase_http_requests_total{method,route,status}` — contador HTTP de baja cardinalidad
+- `pase_rate_limited_requests_total` — peticiones rechazadas con HTTP 429
 
 `GET /api/v1/observability/summary` (organización o puerta) devuelve `validationLatencyMs.{p50,p95,p99,lastMs}`, `validationsTotal`, `rejectionsTotal`, `rejectionRatePct`, `sseActiveConnections` y `uptimeSeconds`. La sala `/control` y el torno de `/demo-live` leen ese resumen en directo.
 
@@ -203,7 +205,9 @@ La semilla es idempotente. Incluye «Noche Sonora Madrid 2026» en Recinto Feria
 
 ## Integraciones, auditoría y demo
 
-`POST /api/v1/integrations/webhooks/tickets` acepta un lote de una ticketera externa. Comprueba `X-Pase-Signature: sha256=<hex>` (HMAC-SHA256 con `WEBHOOK_SIGNING_SECRET`) y `X-Idempotency-Key`. Reenviar la misma clave responde 200 con el resultado anterior y no duplica billetes.
+`POST /api/v1/integrations/webhooks/tickets` acepta un lote de una ticketera externa. Comprueba `X-Pase-Signature` (HMAC-SHA256) y `X-Idempotency-Key`. El encabezado admite `sha256=<hex>` y firmas `v1=<hex>` separadas por comas. Durante una rotación, `WEBHOOK_SIGNING_SECRET_PREVIOUS` sigue siendo válido en la ventana `WEBHOOK_SECRET_GRACE_SECONDS`. Organización consulta `GET /api/v1/integrations/webhooks/signing-secret` y rota con `POST /api/v1/integrations/webhooks/signing-secret/rotate`. Reenviar la misma clave de idempotencia responde 200 con el resultado anterior y no duplica billetes.
+
+Las lecturas `POST /api/v1/gates/{gateId}/validate` y `POST /api/v1/scans` se limitan por puerta e IP. `GET /api/v1/pass/magic/{token}` se limita por IP. Los valores por defecto son holgados para E2E, la avalancha y `k6`. Al superar el cubo de tokens la API responde `429` con `Retry-After`.
 
 Organización consulta `GET /api/v1/events/{eventId}/webhooks` y, con `DEMO_MODE=true`, puede lanzar `POST /api/v1/events/{eventId}/webhooks/simulate`.
 
@@ -218,8 +222,8 @@ La sala de control arranca en modo claro monocromo, permite cambiar a un modo os
 - `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo, enlace mágico y comprobante PDF
 - `/pass/magic/:token`: pase público sin contraseña, con QR rotativo de 15 segundos
 - `/scanner` y `/scanner/:gateId`: escáner PWA con cola IndexedDB
-- `/control` y `/events/:id/live`: sala de control en directo, con latencia p50/p95/p99, tasa de rechazos, conexiones SSE, alertas de fraude, pausa de puertas y revocación en un clic
-- `/demo-live`: Modo Evento en Directo a pantalla partida, con latencia real del validador Go + PostgreSQL
+- `/control` y `/events/:id/live`: sala de control en directo, con mapa SVG del recinto, latencia p50/p95/p99, tasa de rechazos, conexiones SSE, alertas de fraude, pausa de puertas y revocación en un clic
+- `/demo-live`: Modo Evento en Directo a pantalla partida, con mapa SVG, escenario guiado de 30 s y latencia real del validador Go + PostgreSQL
 - `/audit` y `/events/:id/audit`: **Auditoría e Integraciones**, con **Exportar CSV**, **Cesiones de titularidad** y **Probar sincronización firmada (demo)**
 - `/transfer/:token`: aceptación pública de una cesión; al confirmar se rota el secreto y se muestra la huella anterior → nueva
 
@@ -273,7 +277,19 @@ npx playwright test
 
 Las pruebas de Go cubren el motor de 15 segundos, 20 goroutines sobre el mismo billete, SSE, métricas Prometheus, percentiles de latencia, tasa de rechazos, el gauge SSE, la avalancha de 50 accesos, la firma HMAC, el rechazo de firmas inválidas, la idempotencia del webhook, la exportación CSV, la rotación atómica del secreto al aceptar una cesión, el rechazo del QR anterior, la carrera de doble aceptación, las alertas `repeated_expired_qr`, `repeated_duplicate_attempt` y `gate_rejection_burst`, la pausa inmediata de puerta, la revocación con evento SSE, la salida que baja el aforo, las políticas de reentrada `none` / `limited` / `unlimited`, el enlace mágico HMAC (incluida manipulación y caducidad) y el comprobante `%PDF-`.
 
-Playwright comprueba también que `GET /metrics` publica las series Prometheus y que `/control` y `/demo-live` muestran la latencia real.
+Playwright comprueba también que `GET /metrics` publica las series Prometheus, que `/control` y `/demo-live` muestran la latencia real, el mapa SVG, la pausa de puerta desde el mapa, el aviso de cuello de botella y el escenario guiado.
+
+## Capturas
+
+Capturas reales de la aplicación en marcha, con la semilla ficticia en español.
+
+![Sala de control con el mapa SVG del recinto](docs/screenshots/control-map.png)
+
+![Modo Evento en Directo con el escenario guiado y el mapa](docs/screenshots/demo-live.png)
+
+![Escáner PWA](docs/screenshots/scanner.png)
+
+![Pase móvil](docs/screenshots/pass.png)
 
 ## Despliegue previsto
 

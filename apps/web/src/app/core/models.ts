@@ -229,6 +229,20 @@ export interface SecurityAlert {
   created_at: string;
 }
 
+export interface GateBottleneck {
+  gate_id: string;
+  gate_name: string;
+  gate_code: string;
+  reason: string;
+  scans: number;
+  rejections: number;
+  paused_attempts: number;
+  alternative_gate_id?: string;
+  alternative_gate_name?: string;
+  alternative_gate_code?: string;
+  recommendation: string;
+}
+
 export interface LiveMetrics {
   event_id: string;
   generated_at: string;
@@ -236,6 +250,7 @@ export interface LiveMetrics {
   timeline: TimelineBucket[];
   rejections: Record<string, number>;
   gates: GateThroughput[];
+  bottlenecks?: GateBottleneck[];
   alerts: SecurityAlert[];
   recent_scans: AccessLog[];
 }
@@ -276,6 +291,7 @@ export interface LiveStreamEvent {
     | 'alert_resolved'
     | 'gate_status_changed'
     | 'ticket_revoked'
+    | 'gate_bottleneck'
     | 'heartbeat'
     | string;
   event_id: string;

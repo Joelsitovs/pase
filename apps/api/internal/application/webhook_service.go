@@ -2,7 +2,10 @@ package application
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Joelsitovs/pase/apps/api/internal/domain"
@@ -32,31 +35,166 @@ type WebhookSyncResult struct {
 	Tickets  []domain.Ticket
 }
 
+type WebhookSecretStatus struct {
+	ActiveFingerprint   string     `json:"activeFingerprint"`
+	PreviousFingerprint string     `json:"previousFingerprint,omitempty"`
+	PreviousValidUntil  *time.Time `json:"previousValidUntil,omitempty"`
+	GraceSeconds        int        `json:"graceSeconds"`
+	RotationActive      bool       `json:"rotationActive"`
+}
+
+type WebhookRotationResult struct {
+	Secret              string     `json:"secret"`
+	ActiveFingerprint   string     `json:"activeFingerprint"`
+	PreviousFingerprint string     `json:"previousFingerprint,omitempty"`
+	PreviousValidUntil  *time.Time `json:"previousValidUntil,omitempty"`
+	GraceSeconds        int        `json:"graceSeconds"`
+}
+
 type WebhookService struct {
-	store  WebhookStore
-	clock  Clock
-	secret string
-	demo   bool
+	store         WebhookStore
+	clock         Clock
+	secret        string
+	previous      string
+	previousUntil time.Time
+	grace         time.Duration
+	demo          bool
+	mu            sync.RWMutex
 }
 
 func NewWebhookService(store WebhookStore, clock Clock, secret string, demo bool) *WebhookService {
-	return &WebhookService{store: store, clock: clock, secret: secret, demo: demo}
+	return &WebhookService{store: store, clock: clock, secret: secret, demo: demo, grace: time.Hour}
 }
 
-func (s *WebhookService) SecretConfigured() bool { return s.secret != "" }
+func (s *WebhookService) WithPreviousSecret(previous string, grace time.Duration) *WebhookService {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.previous = previous
+	if grace > 0 {
+		s.grace = grace
+	}
+	if previous != "" {
+		s.previousUntil = s.clock.Now().Add(s.grace)
+	}
+	return s
+}
+
+func (s *WebhookService) SecretConfigured() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.secret != ""
+}
 
 func (s *WebhookService) Sign(body []byte) string {
-	return crypto.SignWebhookBody(s.secret, body)
+	active, previous := s.validSecrets()
+	if previous != "" {
+		return crypto.SignWebhookHeader(active, previous, body)
+	}
+	return crypto.SignWebhookBody(active, body)
 }
 
 func (s *WebhookService) Verify(header string, body []byte) error {
-	if s.secret == "" {
+	secrets := s.verificationSecrets()
+	if len(secrets) == 0 {
 		return domain.ErrWebhookDisabled
 	}
-	if !crypto.VerifyWebhookSignature(s.secret, header, body) {
+	if !crypto.VerifyWebhookSecrets(secrets, header, body) {
 		return domain.ErrInvalidSignature
 	}
 	return nil
+}
+
+func (s *WebhookService) Status(actor domain.User) (WebhookSecretStatus, error) {
+	if actor.Role != domain.RoleOrganizer {
+		return WebhookSecretStatus{}, domain.ErrForbidden
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	status := WebhookSecretStatus{
+		ActiveFingerprint: crypto.WebhookSecretFingerprint(s.secret),
+		GraceSeconds:      int(s.grace.Seconds()),
+	}
+	if s.previousActiveLocked() {
+		status.PreviousFingerprint = crypto.WebhookSecretFingerprint(s.previous)
+		until := s.previousUntil
+		status.PreviousValidUntil = &until
+		status.RotationActive = true
+	}
+	return status, nil
+}
+
+func (s *WebhookService) Rotate(actor domain.User) (WebhookRotationResult, error) {
+	if actor.Role != domain.RoleOrganizer {
+		return WebhookRotationResult{}, domain.ErrForbidden
+	}
+	next, err := randomSecret()
+	if err != nil {
+		return WebhookRotationResult{}, err
+	}
+	now := s.clock.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.secret == "" {
+		return WebhookRotationResult{}, domain.ErrWebhookDisabled
+	}
+	s.previous = s.secret
+	s.secret = next
+	s.previousUntil = now.Add(s.grace)
+	until := s.previousUntil
+	return WebhookRotationResult{
+		Secret:              next,
+		ActiveFingerprint:   crypto.WebhookSecretFingerprint(s.secret),
+		PreviousFingerprint: crypto.WebhookSecretFingerprint(s.previous),
+		PreviousValidUntil:  &until,
+		GraceSeconds:        int(s.grace.Seconds()),
+	}, nil
+}
+
+func (s *WebhookService) ExpirePrevious() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.previous = ""
+	s.previousUntil = time.Time{}
+}
+
+func (s *WebhookService) validSecrets() (string, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	previous := ""
+	if s.previousActiveLocked() {
+		previous = s.previous
+	}
+	return s.secret, previous
+}
+
+func (s *WebhookService) verificationSecrets() []string {
+	active, previous := s.validSecrets()
+	out := make([]string, 0, 2)
+	if active != "" {
+		out = append(out, active)
+	}
+	if previous != "" {
+		out = append(out, previous)
+	}
+	return out
+}
+
+func (s *WebhookService) previousActiveLocked() bool {
+	if s.previous == "" {
+		return false
+	}
+	if s.previousUntil.IsZero() {
+		return true
+	}
+	return s.clock.Now().Before(s.previousUntil)
+}
+
+func randomSecret() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
 }
 
 func (s *WebhookService) Ingest(ctx context.Context, idempotencyKey, signature string, raw []byte, batch WebhookBatch) (WebhookSyncResult, error) {

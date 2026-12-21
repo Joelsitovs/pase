@@ -41,15 +41,16 @@ type Registry struct {
 	validations *prometheus.CounterVec
 	sse         prometheus.Gauge
 	http        *prometheus.CounterVec
+	rateLimited prometheus.Counter
 
-	mu          sync.Mutex
-	samples     []float64
-	next        int
-	filled      int
-	lastMs      float64
-	total       int64
-	rejections  int64
-	sseActive   int64
+	mu         sync.Mutex
+	samples    []float64
+	next       int
+	filled     int
+	lastMs     float64
+	total      int64
+	rejections int64
+	sseActive  int64
 }
 
 func New() *Registry {
@@ -75,10 +76,15 @@ func New() *Registry {
 			Name: "pase_http_requests_total",
 			Help: "Peticiones HTTP por método, ruta de baja cardinalidad y estado.",
 		}, []string{"method", "route", "status"}),
+		rateLimited: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "pase_rate_limited_requests_total",
+			Help: "Peticiones rechazadas por el limitador de tasa de puerta, IP o enlace mágico.",
+		}),
 	}
-	prom.MustRegister(r.duration, r.validations, r.sse, r.http)
+	prom.MustRegister(r.duration, r.validations, r.sse, r.http, r.rateLimited)
 	r.validations.WithLabelValues("entry", "granted").Add(0)
 	r.http.WithLabelValues("GET", "/metrics", "200").Add(0)
+	r.rateLimited.Add(0)
 	return r
 }
 
@@ -137,6 +143,13 @@ func (r *Registry) DecSSE() {
 	}
 	r.sseActive--
 	r.sse.Dec()
+}
+
+func (r *Registry) IncRateLimited() {
+	if r == nil {
+		return
+	}
+	r.rateLimited.Inc()
 }
 
 func (r *Registry) ObserveHTTP(method, route, status string) {
