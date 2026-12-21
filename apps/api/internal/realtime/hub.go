@@ -17,6 +17,7 @@ const (
 	EventAlertResolved     = "alert_resolved"
 	EventGateStatusChanged = "gate_status_changed"
 	EventTicketRevoked     = "ticket_revoked"
+	EventGateBottleneck    = "gate_bottleneck"
 )
 
 type Message struct {

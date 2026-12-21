@@ -45,6 +45,7 @@ export function connectLiveStream(
     source.addEventListener('alert_resolved', handle('alert_resolved') as EventListener);
     source.addEventListener('gate_status_changed', handle('gate_status_changed') as EventListener);
     source.addEventListener('ticket_revoked', handle('ticket_revoked') as EventListener);
+    source.addEventListener('gate_bottleneck', handle('gate_bottleneck') as EventListener);
     source.addEventListener('heartbeat', handle('heartbeat') as EventListener);
     source.onopen = () => {
       retryMs = 800;

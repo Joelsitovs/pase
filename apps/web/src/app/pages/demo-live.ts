@@ -13,6 +13,8 @@ import {
   EventItem,
   FRAUD_ALERT_LABEL,
   FraudAlert,
+  Gate,
+  GateBottleneck,
   GateSnapshot,
   LiveMetrics,
   ObservabilitySummary,
@@ -21,6 +23,15 @@ import {
   ZoneOccupancy,
   gateIsPaused,
 } from '../core/models';
+import { VenueMap } from './venue-map';
+import { GatePulse, buildVenueGates, buildVenueZones } from '../core/venue-map';
+
+const GUIDED_STEPS = [
+  'Avalancha de accesos iluminando zonas y puertas',
+  'QR clonado o caducado bloqueado al instante',
+  'Alerta de fraude en directo vía SSE',
+  'Bloqueo inmediato y desvío del cuello de botella',
+] as const;
 
 const RING = 2 * Math.PI * 54;
 
@@ -32,7 +43,7 @@ interface GateResult {
 
 @Component({
   selector: 'app-demo-live',
-  imports: [DatePipe],
+  imports: [DatePipe, VenueMap],
   template: `
     <section class="page-head">
       <div>
@@ -40,10 +51,45 @@ interface GateResult {
         <h1>Modo Evento en Directo</h1>
         <p class="muted">Pase rotativo a la izquierda y torno de puerta a la derecha. No hace falta cámara ni teléfono.</p>
       </div>
-      <span class="live-badge" [class.pulse]="status() === 'live'" [attr.data-status]="status()">
-        {{ status() === 'live' ? 'EN DIRECTO' : 'CONECTANDO' }}
-      </span>
+      <div class="live-head-actions">
+        <span class="live-badge" [class.pulse]="status() === 'live'" [attr.data-status]="status()">
+          {{ status() === 'live' ? 'EN DIRECTO' : 'CONECTANDO' }}
+        </span>
+        <button type="button" class="primary-btn" data-testid="guided-scenario-start" [disabled]="busy() || !demoEnabled() || scenarioRunning()" (click)="startGuidedScenario()">
+          Escenario guiado (30 s)
+        </button>
+        @if (scenarioRunning()) {
+          <button type="button" class="ghost-btn" data-testid="guided-scenario-stop" (click)="stopGuidedScenario()">Detener</button>
+        }
+      </div>
     </section>
+
+    @if (scenarioStep() > 0 || scenarioNote()) {
+      <section class="guided-scenario" data-testid="guided-scenario">
+        <div class="section-head">
+          <h2>Escenario guiado</h2>
+          <small class="muted">{{ scenarioRunning() ? 'En curso' : 'Listo para repetir' }}</small>
+        </div>
+        <ol class="guided-steps">
+          @for (label of guidedSteps; track label; let i = $index) {
+            <li [class.active]="scenarioStep() === i + 1" [class.done]="scenarioStep() > i + 1">{{ i + 1 }}. {{ label }}</li>
+          }
+        </ol>
+        @if (scenarioNote()) {
+          <p class="muted">{{ scenarioNote() }}</p>
+        }
+      </section>
+    }
+
+    <app-venue-map
+      [zones]="venueZones()"
+      [gates]="venueGates()"
+      [bottlenecks]="bottlenecks()"
+      [canControl]="true"
+      [busy]="busy()"
+      (pauseGate)="pauseGateFromMap($event)"
+      (resumeGate)="resumeGateFromMap($event)"
+    />
 
     <div class="demo-live-grid">
       <section class="demo-pane">
@@ -240,6 +286,15 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly payload = signal('');
   readonly scanAction = signal<'entry' | 'exit'>('entry');
   readonly alerts = signal<FraudAlert[]>([]);
+  readonly gates = signal<Gate[]>([]);
+  readonly pulses = signal<Record<string, GatePulse>>({});
+  readonly scenarioRunning = signal(false);
+  readonly scenarioStep = signal(0);
+  readonly scenarioNote = signal('');
+  readonly guidedSteps = GUIDED_STEPS;
+  readonly venueZones = computed(() => buildVenueZones(this.metrics()));
+  readonly venueGates = computed(() => buildVenueGates(this.gates(), this.metrics(), this.pulses()));
+  readonly bottlenecks = computed(() => (this.metrics()?.bottlenecks ?? []) as GateBottleneck[]);
   readonly formatOccupancy = formatOccupancy;
   readonly formatMs = formatMs;
   readonly Math = Math;
@@ -264,6 +319,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
   private telemetryTimer: number | null = null;
   private stream: LiveStreamHandle | null = null;
   private alive = true;
+  private scenarioToken = 0;
 
   resultLabel(result: string): string {
     return ACCESS_RESULT_LABEL[result] ?? result;
@@ -463,6 +519,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
         gates.find((item) => item.eventId === live.id && item.status === 'active') ??
         null;
       this.gate.set(gate);
+      await this.reloadGates();
       await this.reloadMetrics();
       this.stream?.close();
       this.stream = connectLiveStream(
@@ -471,11 +528,15 @@ export class DemoLivePage implements OnInit, OnDestroy {
           if (event.type === 'security_alert' || event.type === 'alert_created' || event.type === 'alert_updated') {
             toast.warning(String(event.payload['title'] ?? event.payload['message'] ?? 'Alerta de seguridad'));
           }
+          if (event.type === 'access_validated') {
+            this.pulseGate(String(event.payload['gate_id'] ?? event.payload['gateId'] ?? ''), String(event.payload['result'] ?? '') === 'granted');
+          }
           if (event.type !== 'heartbeat') {
             void this.reloadMetrics();
             void this.reloadTelemetry();
             void this.reloadAlerts();
             void this.reloadGate();
+            void this.reloadGates();
             void this.refreshPass();
           }
         },
@@ -616,6 +677,154 @@ export class DemoLivePage implements OnInit, OnDestroy {
       return;
     }
     this.gate.set(await this.catalog.getGate(current.id));
+  }
+
+  private async reloadGates(): Promise<void> {
+    const event = this.event();
+    if (!event) {
+      return;
+    }
+    this.gates.set(await this.catalog.listGates(event.id));
+  }
+
+  private pulseGate(gateId: string, granted: boolean): void {
+    if (!gateId) {
+      return;
+    }
+    this.pulses.update((current) => ({ ...current, [gateId]: granted ? 'granted' : 'rejected' }));
+    window.setTimeout(() => {
+      this.pulses.update((current) => {
+        const next = { ...current };
+        delete next[gateId];
+        return next;
+      });
+    }, 1400);
+  }
+
+  async pauseGateFromMap(gateId: string): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.catalog.pauseGate(gateId, 'Puerta pausada por seguridad desde el mapa del recinto.');
+      toast.message('Puerta pausada por seguridad');
+      await this.reloadGates();
+      await this.reloadGate();
+      await this.reloadMetrics();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async resumeGateFromMap(gateId: string): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.catalog.resumeGate(gateId);
+      toast.success('Puerta reanudada');
+      await this.reloadGates();
+      await this.reloadGate();
+      await this.reloadMetrics();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  stopGuidedScenario(): void {
+    this.scenarioToken += 1;
+    this.scenarioRunning.set(false);
+    this.scenarioNote.set('Escenario detenido. Puedes volver a lanzarlo.');
+  }
+
+  async startGuidedScenario(): Promise<void> {
+    const token = ++this.scenarioToken;
+    this.scenarioRunning.set(true);
+    this.scenarioStep.set(1);
+    this.scenarioNote.set('Lanzando la avalancha de 50 accesos…');
+    this.busy.set(true);
+    try {
+      await this.catalog.demoReset();
+      await this.bootstrap();
+      if (!this.scenarioAlive(token)) {
+        return;
+      }
+      await this.simulateRush();
+      this.scenarioNote.set('Las zonas y puertas del mapa se iluminan con la avalancha.');
+      await this.waitScenario(7000, token);
+      if (!this.scenarioAlive(token)) {
+        return;
+      }
+
+      this.scenarioStep.set(2);
+      this.scenarioNote.set('Intentando entrar con un QR caducado…');
+      await this.scanExpired();
+      await this.waitScenario(6000, token);
+      if (!this.scenarioAlive(token)) {
+        return;
+      }
+
+      this.scenarioStep.set(3);
+      this.scenarioNote.set('Repitiendo el QR caducado para disparar la alerta de fraude.');
+      await this.scanExpired();
+      await this.reloadAlerts();
+      await this.waitScenario(6000, token);
+      if (!this.scenarioAlive(token)) {
+        return;
+      }
+
+      this.scenarioStep.set(4);
+      this.scenarioNote.set('Revocando el billete y pausando la puerta saturada.');
+      const alert = this.openAlerts()[0];
+      if (alert?.ticketId) {
+        await this.catalog.revokeTicket(alert.ticketId);
+      }
+      const gate = this.gate();
+      if (gate) {
+        await this.catalog.pauseGate(gate.id, 'Puerta pausada durante el escenario guiado.');
+        const ticket = this.pass();
+        if (ticket) {
+          const expired = await this.catalog.expiredToken(ticket.id);
+          try {
+            await this.catalog.validateGate(gate.id, expired.payload, 'entry');
+          } catch {
+            // La puerta pausada rechaza la lectura y dispara el cuello de botella.
+          }
+        }
+      }
+      await this.reloadAlerts();
+      await this.reloadGates();
+      await this.reloadGate();
+      await this.reloadMetrics();
+      await this.refreshPass();
+      this.scenarioNote.set('Bloqueo aplicado. El mapa recomienda desviar asistentes a otra puerta abierta.');
+      await this.waitScenario(5000, token);
+      if (this.scenarioAlive(token)) {
+        this.scenarioStep.set(5);
+        this.scenarioNote.set('Escenario completado. Puedes volver a lanzarlo.');
+      }
+    } catch (err) {
+      if (this.scenarioAlive(token)) {
+        toast.error(apiErrorMessage(err));
+        this.scenarioNote.set('El escenario se ha interrumpido.');
+      }
+    } finally {
+      if (this.scenarioToken === token) {
+        this.scenarioRunning.set(false);
+        this.busy.set(false);
+      }
+    }
+  }
+
+  private scenarioAlive(token: number): boolean {
+    return this.alive && this.scenarioToken === token && this.scenarioRunning();
+  }
+
+  private waitScenario(ms: number, token: number): Promise<void> {
+    return new Promise((resolve) => {
+      window.setTimeout(() => resolve(), ms);
+      void token;
+    });
   }
 
   private async refreshToken(): Promise<void> {

@@ -142,6 +142,24 @@ func (s *Store) CountGateRejectionsSince(ctx context.Context, gateID uuid.UUID, 
 	return n, err
 }
 
+func (s *Store) CountGateScansSince(ctx context.Context, gateID uuid.UUID, since time.Time) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM access_logs
+		WHERE gate_id=$1 AND scanned_at >= $2
+	`, gateID, since).Scan(&n)
+	return n, err
+}
+
+func (s *Store) CountGatePausedAttemptsSince(ctx context.Context, gateID uuid.UUID, since time.Time) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM access_logs
+		WHERE gate_id=$1 AND result='rejected_gate_paused' AND scanned_at >= $2
+	`, gateID, since).Scan(&n)
+	return n, err
+}
+
 func (s *Store) DeleteAllAlerts(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM security_alerts`)
 	return err

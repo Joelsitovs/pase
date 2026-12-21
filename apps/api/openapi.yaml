@@ -54,7 +54,8 @@ paths:
       summary: Métricas Prometheus
       description: |
         Expone `pase_gate_validation_duration_seconds`, `pase_gate_validations_total`,
-        `pase_sse_active_connections` y `pase_http_requests_total` en formato texto Prometheus.
+        `pase_sse_active_connections`, `pase_http_requests_total` y
+        `pase_rate_limited_requests_total` en formato texto Prometheus.
       operationId: prometheusMetrics
       responses:
         "200":
@@ -292,6 +293,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ValidationResult"
+        "429":
+          description: Límite de tasa por puerta e IP. Incluye Retry-After.
   /api/v1/gates/{gateId}/pause:
     post:
       tags: [Seguridad]
@@ -463,6 +466,8 @@ paths:
                 $ref: "#/components/schemas/MagicPass"
         "401":
           description: Token manipulado o caducado
+        "429":
+          description: Límite de tasa por IP. Incluye Retry-After.
   /api/v1/pass/magic/{token}/qr-token:
     get:
       tags: [Pases]
@@ -692,7 +697,8 @@ paths:
   /api/v1/events/{eventId}/metrics:
     get:
       tags: [Directo]
-      summary: Métricas de aforo, ritmo y rechazos
+      summary: Métricas de aforo, ritmo, rechazos y cuellos de botella
+      description: Incluye `bottlenecks` cuando una puerta está saturada por ráfaga de lecturas, pico de rechazos o pausa con tráfico. Cada aviso recomienda una puerta alternativa abierta con menor carga.
       security: [{ cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/EventId"
@@ -720,7 +726,7 @@ paths:
     get:
       tags: [Directo]
       summary: Flujo SSE de sala de control, escáner y pase
-      description: Emite access_validated, capacity_updated, security_alert, alert_created, alert_updated, alert_resolved, gate_status_changed, ticket_revoked y heartbeat.
+      description: Emite access_validated, capacity_updated, security_alert, alert_created, alert_updated, alert_resolved, gate_status_changed, ticket_revoked, gate_bottleneck y heartbeat.
       security: [{ cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/EventId"
@@ -778,14 +784,17 @@ paths:
       tags: [Integraciones]
       summary: Recibir un lote firmado de una ticketera externa
       description: |
-        Verifica `X-Pase-Signature: sha256=<hex>` con HMAC-SHA256 sobre el cuerpo crudo
-        y `WEBHOOK_SIGNING_SECRET`. `X-Idempotency-Key` evita duplicar billetes: un reenvío
-        de la misma clave responde 200 con el resultado anterior.
+        Verifica `X-Pase-Signature` con HMAC-SHA256 sobre el cuerpo crudo.
+        Acepta el formato legado `sha256=<hex>` y firmas `v1=<hex>` separadas por comas.
+        Durante una rotación, el receptor puede validar con `WEBHOOK_SIGNING_SECRET`
+        o con `WEBHOOK_SIGNING_SECRET_PREVIOUS` mientras dure la ventana de gracia.
+        `X-Idempotency-Key` evita duplicar billetes: un reenvío de la misma clave
+        responde 200 con el resultado anterior.
       parameters:
         - in: header
           name: X-Pase-Signature
           required: true
-          schema: { type: string, example: "sha256=0123abcd" }
+          schema: { type: string, example: "sha256=0123abcd,v1=0123abcd" }
         - in: header
           name: X-Idempotency-Key
           required: true
@@ -833,6 +842,42 @@ paths:
           description: Resultado de la sincronización firmada
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/integrations/webhooks/signing-secret:
+    get:
+      tags: [Integraciones]
+      summary: Estado de la rotación del secreto HMAC
+      description: Devuelve las huellas del secreto activo y, si hay ventana de gracia, del secreto anterior. No expone el secreto en claro.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Huellas y vigencia de la rotación
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/integrations/webhooks/signing-secret/rotate:
+    post:
+      tags: [Integraciones]
+      summary: Rotar el secreto HMAC activo
+      description: |
+        Genera un secreto nuevo, conserva el anterior durante `WEBHOOK_SECRET_GRACE_SECONDS`
+        y devuelve el secreto nuevo una sola vez. Las firmas del secreto anterior siguen
+        siendo válidas hasta que expire la ventana.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Secreto nuevo, huellas y fin de la ventana de gracia
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/scans:
+    post:
+      tags: [Validación]
+      summary: Validar un QR indicando la puerta en el cuerpo
+      description: Alias de `POST /api/v1/gates/{gateId}/validate`. Limitado por puerta e IP.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Resultado de la validación
+        "429":
+          description: Demasiadas peticiones
 components:
   securitySchemes:
     cookieAuth:
