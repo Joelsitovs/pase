@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import QRCode from 'qrcode';
@@ -7,14 +8,17 @@ import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { AuthService } from '../core/auth.service';
 import { CatalogService } from '../core/catalog.service';
-import { TICKET_STATUS_LABEL, TicketPass } from '../core/models';
+import { TICKET_STATUS_LABEL, TRANSFER_STATUS_LABEL, TicketPass, TicketTransfer } from '../core/models';
 import { ringDashoffset, rotationState, serverOffsetMs } from '../core/qr-rotation';
+import { absoluteTransferUrl, clearTransferLink, readTransferLink, storeTransferLink } from '../core/transfer-link';
 
 const RING = 2 * Math.PI * 54;
+const DEMO_RECIPIENT_NAME = 'Elena Navarro';
+const DEMO_RECIPIENT_EMAIL = 'elena.navarro@correo.example.test';
 
 @Component({
   selector: 'app-pass',
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, FormsModule, RouterLink],
   template: `
     <section class="page-head">
       <div>
@@ -94,6 +98,69 @@ const RING = 2 * Math.PI * 54;
         </div>
         <code class="token-preview">{{ displayPayload() }}</code>
       </article>
+
+      <section class="pass-transfer">
+        <div class="section-head">
+          <div>
+            <h2>Ceder entrada</h2>
+            <p class="muted">La aceptación rota el secreto y anula el QR anterior en todas las puertas.</p>
+          </div>
+        </div>
+
+        @if (ticket.status === 'valid' && !pendingTransfer()) {
+          <form class="transfer-form" (ngSubmit)="createTransfer()">
+            <label>
+              Nombre del destinatario
+              <input name="toHolderName" [(ngModel)]="toHolderName" required />
+            </label>
+            <label>
+              Correo del destinatario
+              <input name="toEmail" type="email" [(ngModel)]="toEmail" required />
+            </label>
+            <div class="row-actions">
+              @if (demoEnabled()) {
+                <button type="button" class="secondary-btn" (click)="prefillDemo()">Elena Navarro · elena.navarro@correo.example.test</button>
+              }
+              <button type="submit" class="primary-btn" [disabled]="transferBusy()">Crear cesión</button>
+            </div>
+          </form>
+        } @else if (pendingTransfer(); as pending) {
+          <p>Cesión pendiente para {{ pending.toHolderName }} · {{ pending.toEmail }}</p>
+          @if (transferUrl()) {
+            <code class="transfer-url">{{ transferUrl() }}</code>
+            <div class="row-actions">
+              <button type="button" class="secondary-btn" (click)="copyTransferUrl()">Copiar enlace</button>
+              <a class="secondary-btn" [href]="transferUrl()" target="_blank" rel="noreferrer">Abrir enlace de cesión</a>
+              <button type="button" class="ghost-btn danger" [disabled]="transferBusy()" (click)="cancelTransfer()">Cancelar cesión</button>
+            </div>
+          } @else {
+            <p class="muted">El enlace se mostró al crear la cesión. Puedes cancelarla y generar uno nuevo.</p>
+            <button type="button" class="ghost-btn danger" [disabled]="transferBusy()" (click)="cancelTransfer()">Cancelar cesión</button>
+          }
+        } @else {
+          <p class="muted">Solo se puede ceder un billete válido que aún no haya entrado.</p>
+        }
+
+        <h3 class="subhead">Historial de titularidad</h3>
+        <ul class="stack-list">
+          @for (item of history(); track item.id) {
+            <li>
+              <div>
+                <strong>{{ item.fromHolderName }} → {{ item.toHolderName }}</strong>
+                <small>
+                  {{ transferStatus(item) }}
+                  @if (item.previousSecretFingerprint && item.newSecretFingerprint) {
+                    · {{ item.previousSecretFingerprint }} → {{ item.newSecretFingerprint }}
+                  }
+                </small>
+              </div>
+              <small>{{ item.createdAt | date: 'd MMM · HH:mm' }}</small>
+            </li>
+          } @empty {
+            <li class="muted">Todavía no hay cesiones para este billete.</li>
+          }
+        </ul>
+      </section>
     } @else {
       <section class="card">
         <p class="muted">No hay pases visibles para esta cuenta.</p>
@@ -120,6 +187,14 @@ export class PassPage implements OnInit, OnDestroy {
   readonly displayPayload = computed(() => this.frozenPayload() ?? this.payload());
   readonly dashoffset = computed(() => ringDashoffset(this.progress(), RING));
   readonly ringCircumference = RING;
+  readonly history = signal<TicketTransfer[]>([]);
+  readonly demoEnabled = signal(false);
+  readonly transferBusy = signal(false);
+  readonly transferUrl = signal('');
+  readonly pendingTransfer = computed(() => this.history().find((item) => item.status === 'pending') ?? null);
+
+  toHolderName = '';
+  toEmail = '';
 
   private validUntil = '';
   private stepSeconds = 15;
@@ -133,7 +208,17 @@ export class PassPage implements OnInit, OnDestroy {
     return TICKET_STATUS_LABEL[ticket.status];
   }
 
+  transferStatus(item: TicketTransfer): string {
+    return TRANSFER_STATUS_LABEL[item.status];
+  }
+
   async ngOnInit(): Promise<void> {
+    try {
+      const demo = await this.catalog.demoStatus();
+      this.demoEnabled.set(demo.enabled);
+    } catch {
+      this.demoEnabled.set(false);
+    }
     await this.reload();
     if (!this.alive) {
       return;
@@ -152,6 +237,73 @@ export class PassPage implements OnInit, OnDestroy {
     this.selected.set(ticket);
     this.frozenPayload.set(null);
     await this.refreshToken();
+    await this.reloadHistory();
+  }
+
+  prefillDemo(): void {
+    this.toHolderName = DEMO_RECIPIENT_NAME;
+    this.toEmail = DEMO_RECIPIENT_EMAIL;
+  }
+
+  async createTransfer(): Promise<void> {
+    const ticket = this.selected();
+    if (!ticket) {
+      return;
+    }
+    this.transferBusy.set(true);
+    try {
+      const created = await this.catalog.createTransfer(ticket.id, {
+        toHolderName: this.toHolderName,
+        toEmail: this.toEmail,
+      });
+      if (created.token && created.transferUrl) {
+        storeTransferLink(ticket.id, {
+          transferId: created.id,
+          token: created.token,
+          transferUrl: created.transferUrl,
+        });
+        this.transferUrl.set(absoluteTransferUrl(created.transferUrl));
+      }
+      toast.success('Cesión creada. Comparte el enlace con el nuevo titular.');
+      await this.reloadHistory();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.transferBusy.set(false);
+    }
+  }
+
+  async copyTransferUrl(): Promise<void> {
+    const value = this.transferUrl();
+    if (!value) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      toast.success('Enlace de cesión copiado');
+    } catch {
+      toast.error('No se pudo copiar el enlace');
+    }
+  }
+
+  async cancelTransfer(): Promise<void> {
+    const ticket = this.selected();
+    const pending = this.pendingTransfer();
+    if (!ticket || !pending) {
+      return;
+    }
+    this.transferBusy.set(true);
+    try {
+      await this.catalog.cancelTransfer(ticket.id, pending.id);
+      clearTransferLink(ticket.id);
+      this.transferUrl.set('');
+      toast.success('Cesión cancelada');
+      await this.reloadHistory();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.transferBusy.set(false);
+    }
   }
 
   async copyToken(): Promise<void> {
@@ -201,6 +353,32 @@ export class PassPage implements OnInit, OnDestroy {
         await this.router.navigate(['/pass', current.id], { replaceUrl: true });
       }
       await this.refreshToken();
+      await this.reloadHistory();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  private async reloadHistory(): Promise<void> {
+    const ticket = this.selected();
+    if (!ticket) {
+      this.history.set([]);
+      this.transferUrl.set('');
+      return;
+    }
+    try {
+      const history = await this.catalog.listTicketTransfers(ticket.id);
+      this.history.set(history);
+      const pending = history.find((item) => item.status === 'pending');
+      const stored = readTransferLink(ticket.id);
+      if (pending && stored && stored.transferId === pending.id) {
+        this.transferUrl.set(absoluteTransferUrl(stored.transferUrl));
+      } else {
+        this.transferUrl.set('');
+        if (!pending) {
+          clearTransferLink(ticket.id);
+        }
+      }
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }

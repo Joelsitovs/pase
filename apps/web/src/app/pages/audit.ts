@@ -6,7 +6,7 @@ import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { CatalogService } from '../core/catalog.service';
 import { EventChromeService } from '../core/event-chrome.service';
-import { ACCESS_RESULT_LABEL, AuditRow, EventItem, Gate, WebhookDelivery } from '../core/models';
+import { ACCESS_RESULT_LABEL, AuditRow, EventItem, EventTransfer, Gate, TRANSFER_STATUS_LABEL, WebhookDelivery } from '../core/models';
 
 @Component({
   selector: 'app-audit',
@@ -102,6 +102,55 @@ import { ACCESS_RESULT_LABEL, AuditRow, EventItem, Gate, WebhookDelivery } from 
     <section class="card">
       <div class="section-head">
         <div>
+          <h2>Cesiones de titularidad</h2>
+          <p class="muted">Cambios de titular y rotación del secreto criptográfico del billete.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Billete</th>
+              <th>Titular anterior → nuevo titular</th>
+              <th>Estado</th>
+              <th>Rotación de secreto</th>
+              <th>Fecha</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (item of transfers(); track item.id) {
+              <tr>
+                <td>
+                  <strong>{{ item.externalRef || item.ticketId }}</strong>
+                  <small>{{ item.zoneName }} · {{ item.seatLabel || 'General' }}</small>
+                </td>
+                <td>
+                  <strong>{{ item.fromHolderName }} → {{ item.toHolderName }}</strong>
+                  <small>{{ item.fromHolderEmail }} → {{ item.toEmail }}</small>
+                </td>
+                <td>{{ transferStatus(item.status) }}</td>
+                <td>
+                  @if (item.previousSecretFingerprint && item.newSecretFingerprint) {
+                    <code>{{ item.previousSecretFingerprint }} → {{ item.newSecretFingerprint }}</code>
+                  } @else {
+                    <span class="muted">—</span>
+                  }
+                </td>
+                <td>{{ (item.acceptedAt || item.createdAt) | date: 'd MMM y, HH:mm:ss' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5" class="muted">Todavía no hay cesiones de titularidad en este evento.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="section-head">
+        <div>
           <h2>Integración de ticketeras (Webhook HMAC-SHA256)</h2>
           <p class="muted">Cada lote llega con <code>X-Pase-Signature</code> y una clave de idempotencia. Un reenvío no duplica billetes.</p>
         </div>
@@ -161,6 +210,7 @@ export class AuditPage implements OnInit, OnDestroy {
   readonly gates = signal<Gate[]>([]);
   readonly rows = signal<AuditRow[]>([]);
   readonly deliveries = signal<WebhookDelivery[]>([]);
+  readonly transfers = signal<EventTransfer[]>([]);
   readonly resultFilter = signal('');
   readonly gateFilter = signal('');
   readonly busy = signal(false);
@@ -170,6 +220,10 @@ export class AuditPage implements OnInit, OnDestroy {
 
   resultLabel(result: string): string {
     return ACCESS_RESULT_LABEL[result] ?? result;
+  }
+
+  transferStatus(status: EventTransfer['status']): string {
+    return TRANSFER_STATUS_LABEL[status];
   }
 
   ngOnDestroy(): void {
@@ -270,6 +324,7 @@ export class AuditPage implements OnInit, OnDestroy {
     this.gates.set(await this.catalog.listGates(event.id));
     await this.reloadAudit();
     await this.reloadWebhooks();
+    await this.reloadTransfers();
   }
 
   private async reloadAudit(): Promise<void> {
@@ -291,5 +346,13 @@ export class AuditPage implements OnInit, OnDestroy {
       return;
     }
     this.deliveries.set(await this.catalog.listWebhooks(event.id));
+  }
+
+  private async reloadTransfers(): Promise<void> {
+    const event = this.event();
+    if (!event) {
+      return;
+    }
+    this.transfers.set(await this.catalog.listEventTransfers(event.id));
   }
 }

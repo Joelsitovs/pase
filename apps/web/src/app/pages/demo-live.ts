@@ -88,7 +88,11 @@ interface GateResult {
           <button type="button" class="primary-btn" [disabled]="busy()" (click)="scanLive()">Escanear QR vivo ahora</button>
           <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanExpired()">Intentar colarse con captura caducada</button>
           <button type="button" class="secondary-btn" [disabled]="busy()" (click)="scanRace()">Intentar doble entrada simultánea</button>
+          <button type="button" class="secondary-btn" [disabled]="busy()" (click)="tryAntiFraudTransfer()">Probar cesión anti-estafa</button>
         </div>
+        @if (transferNote()) {
+          <p class="muted">{{ transferNote() }}</p>
+        }
       </section>
 
       <section class="demo-pane">
@@ -169,6 +173,7 @@ export class DemoLivePage implements OnInit, OnDestroy {
   readonly demoEnabled = signal(false);
   readonly status = signal<StreamStatus>('connecting');
   readonly rushNote = signal('');
+  readonly transferNote = signal('');
   readonly payload = signal('');
   readonly formatOccupancy = formatOccupancy;
   readonly Math = Math;
@@ -308,8 +313,41 @@ export class DemoLivePage implements OnInit, OnDestroy {
       await this.catalog.demoReset();
       this.result.set(null);
       this.rushNote.set('');
+      this.transferNote.set('');
       toast.success('Demo reiniciada');
       await this.bootstrap();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async tryAntiFraudTransfer(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.catalog.demoReset();
+      await this.bootstrap();
+      const ticket = this.pass();
+      if (!ticket) {
+        toast.error('No hay un pase válido para ceder');
+        return;
+      }
+      const captured = (await this.catalog.qrToken(ticket.id)).payload;
+      const created = await this.catalog.createTransfer(ticket.id, {
+        toHolderName: 'Elena Navarro',
+        toEmail: 'elena.navarro@correo.example.test',
+      });
+      if (!created.token) {
+        throw new Error('missing transfer token');
+      }
+      const accepted = await this.catalog.acceptTransfer(created.token);
+      await this.validate(captured, false);
+      this.transferNote.set(
+        `Cesión aceptada para ${accepted.holderName}. Secreto ${accepted.previousSecretFingerprint} → ${accepted.newSecretFingerprint}. El QR capturado del titular anterior ha sido rechazado.`,
+      );
+      toast.message('Cesión anti-estafa: el QR anterior ya no abre la puerta');
+      await this.refreshPass();
     } catch (err) {
       toast.error(apiErrorMessage(err));
     } finally {

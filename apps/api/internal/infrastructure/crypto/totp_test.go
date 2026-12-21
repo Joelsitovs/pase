@@ -49,6 +49,25 @@ func TestRotatingQRWindowAndSkew(t *testing.T) {
 	}
 }
 
+func TestSecretFingerprintIsStableAndShort(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	first := SecretFingerprint(secret)
+	second := SecretFingerprint(secret)
+	if first != second {
+		t.Fatalf("fingerprint changed: %s vs %s", first, second)
+	}
+	if len(first) != 12 {
+		t.Fatalf("expected 12 hex chars, got %q", first)
+	}
+	other, err := NewTicketSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if SecretFingerprint(other) == first {
+		t.Fatal("different secrets should not share a fingerprint")
+	}
+}
+
 func TestParsePayloadRejectsMalformed(t *testing.T) {
 	cases := []string{
 		"",

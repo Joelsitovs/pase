@@ -21,6 +21,7 @@ tags:
   - name: Demo
   - name: Integraciones
   - name: Auditoría
+  - name: Cesiones
 paths:
   /livez:
     get:
@@ -351,6 +352,119 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/QRToken"
+  /api/v1/tickets/{ticketId}/transfers:
+    parameters:
+      - $ref: "#/components/parameters/TicketId"
+    get:
+      tags: [Cesiones]
+      summary: Historial de titularidad del billete
+      description: Devuelve las cesiones del billete, incluidas las huellas de rotación del secreto cuando ya se aceptaron. Nunca expone el secreto TOTP ni el token en claro.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Historial de cesiones
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TicketTransfer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Cesiones]
+      summary: Iniciar cesión de un billete válido
+      description: |
+        Permitido para el titular actual o para organización. Rechaza billetes `checked_in`, `revoked` o con otra cesión `pending`.
+        Genera un token CSPRNG, guarda solo el hash SHA-256 y devuelve el token en claro y la URL `/transfer/{token}` una única vez.
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferInput"
+      responses:
+        "201":
+          description: Cesión pendiente; el token solo aparece en esta respuesta
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedTransfer"
+        "409":
+          description: El billete no se puede ceder o ya hay una cesión pendiente
+  /api/v1/tickets/{ticketId}/transfers/{transferId}/cancel:
+    post:
+      tags: [Cesiones]
+      summary: Cancelar una cesión pendiente
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+        - $ref: "#/components/parameters/TransferId"
+      responses:
+        "200":
+          description: Cesión cancelada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TicketTransfer"
+        "409":
+          description: La cesión ya no está pendiente o ha caducado
+  /api/v1/transfers/{token}:
+    get:
+      tags: [Cesiones]
+      summary: Vista previa segura de una cesión
+      description: Accesible con el token del enlace, sin sesión. Muestra evento, zona, asiento, remitente y destinatario. Tras aceptar incluye las huellas del secreto, nunca el secreto TOTP.
+      parameters:
+        - $ref: "#/components/parameters/TransferToken"
+      responses:
+        "200":
+          description: Vista previa de la cesión
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferPreview"
+        "404":
+          description: Token desconocido
+  /api/v1/transfers/{token}/accept:
+    post:
+      tags: [Cesiones]
+      summary: Aceptar cesión y rotar el secreto TOTP
+      description: |
+        Transacción atómica con `SELECT … FOR UPDATE` sobre la cesión y el billete.
+        Comprueba que la cesión sigue `pending` y no caducada y que el billete sigue `valid`.
+        Rota el `secret_key` TOTP con 32 bytes CSPRNG, actualiza titular y correo, marca la cesión `accepted` y guarda las huellas SHA-256 cortas del secreto anterior y del nuevo.
+        Cualquier QR generado antes de aceptar queda invalidado en todas las puertas. La cookie de sesión es opcional.
+      parameters:
+        - $ref: "#/components/parameters/TransferToken"
+      responses:
+        "200":
+          description: Cesión aceptada y secreto rotado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TransferPreview"
+        "409":
+          description: Cesión no pendiente, caducada o billete ya no válido
+  /api/v1/events/{eventId}/transfers:
+    get:
+      tags: [Cesiones]
+      summary: Cesiones de titularidad del evento
+      description: Solo organización. Permite auditar cambios de titular y rotaciones de secreto.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Cesiones del evento
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/EventTransfer"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/events/{eventId}/access-logs:
     get:
       tags: [Auditoría]
@@ -546,6 +660,17 @@ components:
       name: ticketId
       required: true
       schema: { type: string, format: uuid }
+    TransferId:
+      in: path
+      name: transferId
+      required: true
+      schema: { type: string, format: uuid }
+    TransferToken:
+      in: path
+      name: token
+      required: true
+      schema: { type: string }
+      description: Token CSPRNG de la cesión, entregado una sola vez al crearla
     ResultFilter:
       in: query
       name: result
@@ -641,3 +766,57 @@ components:
               holderEmail: { type: string }
               zoneCode: { type: string }
               seatLabel: { type: string }
+    TransferInput:
+      type: object
+      required: [toHolderName, toEmail]
+      properties:
+        toHolderName: { type: string, example: "Elena Navarro" }
+        toEmail: { type: string, format: email, example: "elena.navarro@correo.example.test" }
+    TicketTransfer:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid }
+        fromUserId: { type: string, format: uuid, nullable: true }
+        fromHolderName: { type: string }
+        fromHolderEmail: { type: string }
+        toHolderName: { type: string }
+        toEmail: { type: string }
+        status: { type: string, enum: [pending, accepted, cancelled, expired] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        acceptedAt: { type: string, format: date-time, nullable: true }
+        acceptedByUserId: { type: string, format: uuid, nullable: true }
+        previousSecretFingerprint: { type: string, nullable: true, description: Prefijo hexadecimal SHA-256 del secreto anterior }
+        newSecretFingerprint: { type: string, nullable: true, description: Prefijo hexadecimal SHA-256 del secreto nuevo }
+    CreatedTransfer:
+      allOf:
+        - $ref: "#/components/schemas/TicketTransfer"
+        - type: object
+          properties:
+            token: { type: string, description: Token en claro; solo se devuelve al crear la cesión }
+            transferUrl: { type: string, example: "/transfer/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    TransferPreview:
+      allOf:
+        - $ref: "#/components/schemas/TicketTransfer"
+        - type: object
+          properties:
+            eventName: { type: string }
+            venueName: { type: string }
+            city: { type: string }
+            zoneName: { type: string }
+            zoneCode: { type: string }
+            seatLabel: { type: string, nullable: true }
+            ticketStatus: { type: string, enum: [valid, checked_in, revoked] }
+            holderName: { type: string }
+            holderEmail: { type: string }
+    EventTransfer:
+      allOf:
+        - $ref: "#/components/schemas/TicketTransfer"
+        - type: object
+          properties:
+            ticketStatus: { type: string }
+            seatLabel: { type: string, nullable: true }
+            zoneName: { type: string }
+            zoneCode: { type: string }
+            externalRef: { type: string, nullable: true }
