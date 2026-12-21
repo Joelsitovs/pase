@@ -42,6 +42,7 @@ type DemoService struct {
 	catalog  DemoCatalog
 	validate AccessValidator
 	live     *LiveService
+	security *SecurityService
 	qr       *crypto.Engine
 	resetter DemoResetter
 	clock    Clock
@@ -49,6 +50,11 @@ type DemoService struct {
 
 func NewDemoService(enabled bool, catalog DemoCatalog, validate AccessValidator, live *LiveService, qr *crypto.Engine, resetter DemoResetter, clock Clock) *DemoService {
 	return &DemoService{enabled: enabled, catalog: catalog, validate: validate, live: live, qr: qr, resetter: resetter, clock: clock}
+}
+
+func (s *DemoService) WithSecurity(security *SecurityService) *DemoService {
+	s.security = security
+	return s
 }
 
 func (s *DemoService) Enabled() bool { return s.enabled }
@@ -125,6 +131,9 @@ func (s *DemoService) SimulateRush(ctx context.Context, actor domain.User, event
 			}
 			if s.live != nil {
 				s.live.AfterValidation(ctx, outcome)
+			}
+			if s.security != nil {
+				s.security.AfterValidation(ctx, outcome)
 			}
 			switch outcome.Result {
 			case domain.ResultGranted:

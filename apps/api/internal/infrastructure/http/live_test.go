@@ -228,11 +228,12 @@ func TestDemoEndpointsDisabledWithoutDemoMode(t *testing.T) {
 	validator := postgres.NewValidator(store, qr)
 	hub := realtime.NewHub()
 	live := application.NewLiveService(store, hub, clock)
-	demo := application.NewDemoService(false, store, validator, live, qr, seed.Resetter{Store: store}, clock)
+	security := application.NewSecurityService(store, hub, clock)
+	demo := application.NewDemoService(false, store, validator, live, qr, seed.Resetter{Store: store}, clock).WithSecurity(security)
 	webhooks := application.NewWebhookService(store, clock, "", false)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers)
+	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security)
 	if err := seed.Apply(ctx, store); err != nil {
 		t.Fatal(err)
 	}

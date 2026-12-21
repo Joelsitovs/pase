@@ -266,17 +266,19 @@ func scanZone(row pgx.Row) (domain.Zone, error) {
 }
 
 func (s *Store) CreateGate(ctx context.Context, gate domain.Gate) error {
+	syncGatePause(&gate)
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO gates (id, event_id, zone_id, name, code, status, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
-	`, gate.ID, gate.EventID, gate.ZoneID, gate.Name, gate.Code, gate.Status, gate.CreatedAt)
+		INSERT INTO gates (id, event_id, zone_id, name, code, status, is_paused, paused_reason, paused_at, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+	`, gate.ID, gate.EventID, gate.ZoneID, gate.Name, gate.Code, gate.Status, gate.IsPaused, gate.PausedReason, gate.PausedAt, gate.CreatedAt)
 	return mapErr(err)
 }
 
 func (s *Store) UpdateGate(ctx context.Context, gate domain.Gate) error {
+	syncGatePause(&gate)
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE gates SET zone_id=$2, name=$3, code=$4, status=$5 WHERE id=$1
-	`, gate.ID, gate.ZoneID, gate.Name, gate.Code, gate.Status)
+		UPDATE gates SET zone_id=$2, name=$3, code=$4, status=$5, is_paused=$6, paused_reason=$7, paused_at=$8 WHERE id=$1
+	`, gate.ID, gate.ZoneID, gate.Name, gate.Code, gate.Status, gate.IsPaused, gate.PausedReason, gate.PausedAt)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -319,24 +321,72 @@ func (s *Store) ListGatesByEvent(ctx context.Context, eventID uuid.UUID) ([]doma
 }
 
 func (s *Store) UpsertGateByCode(ctx context.Context, gate domain.Gate) (domain.Gate, error) {
+	syncGatePause(&gate)
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO gates (id, event_id, zone_id, name, code, status, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		INSERT INTO gates (id, event_id, zone_id, name, code, status, is_paused, paused_reason, paused_at, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		ON CONFLICT (event_id, code) DO UPDATE SET
 			zone_id=EXCLUDED.zone_id,
 			name=EXCLUDED.name,
-			status=EXCLUDED.status
-		RETURNING id, event_id, zone_id, name, code, status, created_at
-	`, gate.ID, gate.EventID, gate.ZoneID, gate.Name, gate.Code, gate.Status, gate.CreatedAt)
+			status=EXCLUDED.status,
+			is_paused=EXCLUDED.is_paused,
+			paused_reason=EXCLUDED.paused_reason,
+			paused_at=EXCLUDED.paused_at
+		RETURNING id, event_id, zone_id, name, code, status, is_paused, paused_reason, paused_at, created_at
+	`, gate.ID, gate.EventID, gate.ZoneID, gate.Name, gate.Code, gate.Status, gate.IsPaused, gate.PausedReason, gate.PausedAt, gate.CreatedAt)
 	return scanGate(row)
 }
 
-const gateSelect = `SELECT id, event_id, zone_id, name, code, status, created_at FROM gates`
+const gateSelect = `SELECT id, event_id, zone_id, name, code, status, is_paused, paused_reason, paused_at, created_at FROM gates`
 
 func scanGate(row pgx.Row) (domain.Gate, error) {
 	var g domain.Gate
-	err := row.Scan(&g.ID, &g.EventID, &g.ZoneID, &g.Name, &g.Code, &g.Status, &g.CreatedAt)
+	err := row.Scan(&g.ID, &g.EventID, &g.ZoneID, &g.Name, &g.Code, &g.Status, &g.IsPaused, &g.PausedReason, &g.PausedAt, &g.CreatedAt)
 	return g, mapErr(err)
+}
+
+func syncGatePause(gate *domain.Gate) {
+	if gate.Status == domain.GatePaused {
+		gate.IsPaused = true
+		return
+	}
+	if gate.IsPaused {
+		gate.Status = domain.GatePaused
+		return
+	}
+	gate.Status = domain.GateActive
+	gate.IsPaused = false
+	gate.PausedReason = nil
+	gate.PausedAt = nil
+}
+
+func (s *Store) PauseGate(ctx context.Context, id uuid.UUID, reason string, at time.Time) (domain.Gate, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE gates
+		SET status='paused', is_paused=TRUE, paused_reason=$2, paused_at=$3
+		WHERE id=$1
+		RETURNING id, event_id, zone_id, name, code, status, is_paused, paused_reason, paused_at, created_at
+	`, id, reason, at)
+	return scanGate(row)
+}
+
+func (s *Store) ResumeGate(ctx context.Context, id uuid.UUID) (domain.Gate, error) {
+	row := s.pool.QueryRow(ctx, `
+		UPDATE gates
+		SET status='active', is_paused=FALSE, paused_reason=NULL, paused_at=NULL
+		WHERE id=$1
+		RETURNING id, event_id, zone_id, name, code, status, is_paused, paused_reason, paused_at, created_at
+	`, id)
+	return scanGate(row)
+}
+
+func (s *Store) UnpauseAllGates(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE gates
+		SET status='active', is_paused=FALSE, paused_reason=NULL, paused_at=NULL
+		WHERE is_paused = TRUE OR status = 'paused'
+	`)
+	return err
 }
 
 func (s *Store) CreateTicket(ctx context.Context, ticket domain.Ticket) error {
@@ -528,6 +578,7 @@ func (s *Store) RejectionBreakdown(ctx context.Context, eventID uuid.UUID) (map[
 		string(domain.ResultRejectedRevoked):      0,
 		string(domain.ResultRejectedInvalidQR):    0,
 		string(domain.ResultRejectedCapacityFull): 0,
+		string(domain.ResultRejectedGatePaused):   0,
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT result, COUNT(*)

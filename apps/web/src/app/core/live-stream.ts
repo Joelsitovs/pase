@@ -40,6 +40,11 @@ export function connectLiveStream(
     source.addEventListener('access_validated', handle('access_validated') as EventListener);
     source.addEventListener('capacity_updated', handle('capacity_updated') as EventListener);
     source.addEventListener('security_alert', handle('security_alert') as EventListener);
+    source.addEventListener('alert_created', handle('alert_created') as EventListener);
+    source.addEventListener('alert_updated', handle('alert_updated') as EventListener);
+    source.addEventListener('alert_resolved', handle('alert_resolved') as EventListener);
+    source.addEventListener('gate_status_changed', handle('gate_status_changed') as EventListener);
+    source.addEventListener('ticket_revoked', handle('ticket_revoked') as EventListener);
     source.addEventListener('heartbeat', handle('heartbeat') as EventListener);
     source.onopen = () => {
       retryMs = 800;
