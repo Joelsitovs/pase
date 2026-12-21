@@ -225,6 +225,42 @@ export const REJECTION_LABEL: Record<string, string> = {
   rejected_capacity_full: 'Aforo completo',
 };
 
+export interface AuditRow {
+  id: string;
+  eventId: string;
+  ticketId: string | null;
+  holderName: string;
+  holderEmail: string;
+  zoneName: string;
+  zoneCode: string;
+  gateId: string;
+  gateName: string;
+  gateCode: string;
+  operatorId: string | null;
+  operatorName: string;
+  action: AccessAction;
+  result: string;
+  reason: string;
+  scannedAt: string;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  eventId: string;
+  idempotencyKey: string;
+  providerName: string;
+  payloadSha256: string;
+  ticketsSynced: number;
+  status: string;
+  receivedAt: string;
+}
+
+export interface WebhookSyncResult {
+  delivery: WebhookDelivery;
+  replayed: boolean;
+  tickets: Ticket[];
+}
+
 export function occupancyTone(percent: number): 'normal' | 'amber' | 'red' {
   if (percent >= 95) {
     return 'red';

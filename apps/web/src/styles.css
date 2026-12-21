@@ -375,6 +375,8 @@ brn-switch-thumb, [brnSwitchThumb] {
 .scan-overlay .overlay-kicker { margin: 0; letter-spacing: 0.16em; font-size: 0.78rem; }
 .scan-overlay h2 { margin: 0.35rem 0; }
 .scanner-split { align-items: start; }
+.audit-filters { margin: 0.8rem 0 1rem; }
+.audit-filters select { min-width: 12rem; }
 
 @media (max-width: 900px) {
   .login-shell, .split, .demo-grid, .form-grid, .chart-grid, .zone-cards, .demo-live-grid { grid-template-columns: 1fr; }

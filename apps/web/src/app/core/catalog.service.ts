@@ -3,6 +3,7 @@ import { ApiClient } from './api';
 import {
   AccessAction,
   AccessLog,
+  AuditRow,
   EventItem,
   Gate,
   GateSnapshot,
@@ -15,6 +16,8 @@ import {
   Ticket,
   TicketPass,
   ValidationResponse,
+  WebhookDelivery,
+  WebhookSyncResult,
   Zone,
 } from './models';
 
@@ -134,5 +137,45 @@ export class CatalogService {
 
   expiredToken(ticketId: string): Promise<{ payload: string }> {
     return this.api.get<{ payload: string }>(`/api/v1/demo/tickets/${ticketId}/expired-token`);
+  }
+
+  listAudit(eventId: string, filters?: { result?: string; gateId?: string }): Promise<AuditRow[]> {
+    const params = new URLSearchParams();
+    if (filters?.result) {
+      params.set('result', filters.result);
+    }
+    if (filters?.gateId) {
+      params.set('gate_id', filters.gateId);
+    }
+    const query = params.toString();
+    return this.api.get<AuditRow[]>(`/api/v1/events/${eventId}/audit${query ? `?${query}` : ''}`);
+  }
+
+  async exportAuditCsv(eventId: string, filters?: { result?: string; gateId?: string }): Promise<Blob> {
+    const params = new URLSearchParams();
+    if (filters?.result) {
+      params.set('result', filters.result);
+    }
+    if (filters?.gateId) {
+      params.set('gate_id', filters.gateId);
+    }
+    const query = params.toString();
+    const response = await fetch(`/api/v1/events/${eventId}/audit/export.csv${query ? `?${query}` : ''}`, {
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      throw new Error('No se pudo exportar la auditoría');
+    }
+    return response.blob();
+  }
+
+  listWebhooks(eventId: string): Promise<WebhookDelivery[]> {
+    return this.api.get<WebhookDelivery[]>(`/api/v1/events/${eventId}/webhooks`);
+  }
+
+  simulateWebhook(eventId: string, idempotencyKey?: string): Promise<WebhookSyncResult> {
+    return this.api.post<WebhookSyncResult>(`/api/v1/events/${eventId}/webhooks/simulate`, {
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+    });
   }
 }

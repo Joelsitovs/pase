@@ -204,6 +204,9 @@ func Apply(ctx context.Context, store *postgres.Store) error {
 	`, noche.ID, costa.ID); err != nil {
 		return err
 	}
+	if _, err := store.Pool().Exec(ctx, `DELETE FROM webhook_deliveries WHERE event_id IN ($1,$2)`, noche.ID, costa.ID); err != nil {
+		return err
+	}
 
 	tickets := map[string]domain.Ticket{}
 	for _, h := range holders {

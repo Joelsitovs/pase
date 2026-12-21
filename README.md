@@ -1,17 +1,19 @@
 # Pase
 
-Pase es una plataforma de ticketing y control de accesos en directo. Cada billete lleva un QR rotativo anti-clonado: el código cambia cada 15 segundos y una lectura simultánea del mismo billete nunca concede dos entradas.
+Pase es una plataforma de ticketing y control de accesos en directo. Cada billete lleva un **QR rotativo anti-clonado**: el código cambia cada 15 segundos y una lectura simultánea del mismo billete nunca concede dos entradas.
 
-Esta entrega cubre la **fase 3**: sala de control en directo con SSE, gráficas ECharts y el Modo Evento en Directo, sobre la fase 2 (pase móvil rotativo, escáner PWA y cola sin conexión) y la fase 1 (API Go, PostgreSQL, autenticación por cookie y motor TOTP).
+Esta entrega cierra el **MVP (fase 4)**: integración de ticketeras externas con HMAC-SHA256, auditoría CSV, documentación OpenAPI con Scalar, pruebas E2E y preparación de despliegue. Encima de la fase 3 (sala SSE), la fase 2 (pase móvil y escáner offline) y la fase 1 (API Go y motor TOTP).
 
 Todos los eventos, recintos y personas de la semilla son ficticios.
 
 ## Arquitectura
 
 ```
-apps/api     API Go (chi, pgx, Clean Architecture)
-apps/web     Sala de control Angular 21
-compose.yaml PostgreSQL 16 + API + Web
+apps/api          API Go 1.24 (chi, pgx, Clean Architecture)
+apps/web          Sala de control Angular 21
+apps/web/e2e      Playwright
+compose.yaml      PostgreSQL 16 + API + Web
+docs/despliegue.md  Cloud Run + Firebase Hosting + Neon (ensayo)
 ```
 
 La API sigue Clean Architecture:
@@ -23,14 +25,36 @@ La API sigue Clean Architecture:
 - `internal/infrastructure/http`
 - `internal/infrastructure/crypto`
 
-La cookie de sesión se llama `__session` (HttpOnly, SameSite=Lax; Secure en TLS/producción). Los chequeos de vida están en `GET /livez` y `GET /readyz`.
+La cookie de sesión se llama `__session` (HttpOnly, SameSite=Lax; Secure en TLS/producción). Los chequeos de vida están en `GET /livez` y `GET /readyz`. La referencia interactiva vive en [`/docs`](http://localhost:8080/docs).
 
-## Requisitos
+## Modelo de seguridad del QR rotativo
 
-- Go 1.24
-- Node.js 22
-- Docker y Docker Compose
-- PostgreSQL 16 (si no usas Compose)
+Formato compacto:
+
+```
+PASE1.<ticket_id>.<step>.<code_hex>
+```
+
+- Ventana TOTP / HMAC-SHA256 de **15 segundos**
+- Desfase configurable: ±1 paso
+- Un código capturado y ya caducado responde `rejected_expired_qr`
+- El secreto TOTP nunca sale de la API; el móvil solo recibe el payload vigente
+
+`GET /api/v1/tickets/{ticketId}/qr-token` devuelve `{ payload, step, valid_until, step_seconds: 15, server_time }` para el titular y para organización.
+
+## Concurrencia atómica en puerta
+
+`POST /api/v1/gates/{gateId}/validate` abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y comprueba zona, revocación, caducidad, firma, aforo y reentrada. Dos tornos que leen el mismo QR a la vez serializan en PostgreSQL: uno obtiene `granted` y el otro `rejected_already_used`.
+
+`POST /api/v1/gates/{gateId}/sync-offline` reconcilia un lote `{ client_scan_id, qr_payload, action, scanned_at }` con la misma regla, evita dobles concesiones y deja rastro en auditoría.
+
+## Stack
+
+- Go 1.24, chi, pgx/v5, PostgreSQL 16
+- Angular 21 (standalone, Signals), Tailwind CSS v4, ECharts, Fuse.js
+- Playwright para el recorrido de demostración
+- OpenAPI 3.1 + Scalar
+- Docker Compose para el arranque local
 
 ## Arranque rápido con Docker
 
@@ -43,6 +67,7 @@ docker compose exec api seed
 
 - Sala de control: [http://localhost:4200](http://localhost:4200)
 - API: [http://localhost:8080](http://localhost:8080)
+- Documentación: [http://localhost:8080/docs](http://localhost:8080/docs)
 - Salud: [http://localhost:8080/livez](http://localhost:8080/livez) y [http://localhost:8080/readyz](http://localhost:8080/readyz)
 
 ## Arranque local
@@ -58,6 +83,7 @@ createdb pase
 ```bash
 cd apps/api
 export DATABASE_URL='postgres://pase@localhost:5432/pase?sslmode=disable'
+export DEMO_MODE=true
 go run ./cmd/api
 go run ./cmd/seed
 ```
@@ -70,7 +96,7 @@ npm ci --legacy-peer-deps
 npm start
 ```
 
-La aplicación de desarrollo queda en [http://localhost:4200](http://localhost:4200) y redirige `/api` hacia la API.
+La aplicación de desarrollo queda en [http://localhost:4200](http://localhost:4200) y redirige `/api`, `/docs` y `/openapi.yaml` hacia la API.
 
 ## Cuentas de demostración
 
@@ -84,57 +110,25 @@ Contraseña común: `demo-1234`
 
 La semilla es idempotente. Incluye «Noche Sonora Madrid 2026» en Recinto Ferial Sur (Pista General, Grada Norte, VIP Backstage y 4 puertas) y «Festival Costa Sur 2026» en Málaga, con unos 40 billetes y lecturas iniciales.
 
-## QR rotativo
+## Integraciones, auditoría y demo
 
-Formato compacto:
+`POST /api/v1/integrations/webhooks/tickets` acepta un lote de una ticketera externa. Comprueba `X-Pase-Signature: sha256=<hex>` (HMAC-SHA256 con `WEBHOOK_SIGNING_SECRET`) y `X-Idempotency-Key`. Reenviar la misma clave responde 200 con el resultado anterior y no duplica billetes.
 
-```
-PASE1.<ticket_id>.<step>.<code_hex>
-```
+Organización consulta `GET /api/v1/events/{eventId}/webhooks` y, con `DEMO_MODE=true`, puede lanzar `POST /api/v1/events/{eventId}/webhooks/simulate`.
 
-- Ventana: 15 segundos (TOTP / HMAC-SHA256)
-- Desfase configurable: ±1 paso
-- Un código capturado y ya caducado responde `rejected_expired_qr`
+`GET /api/v1/events/{eventId}/audit/export.csv` descarga un CSV UTF-8 con BOM, titular, zona, puerta, operario, acción, resultado, motivo y marca ISO en Europe/Madrid. Admite `result` y `gate_id`.
 
-`GET /api/v1/tickets/{ticketId}/qr-token` devuelve `{ payload, step, valid_until, step_seconds: 15, server_time }` para el titular y para organización.
+Con `DEMO_MODE=true`, organización puede lanzar `POST /api/v1/events/{eventId}/simulate-rush` (50 goroutines contra el validador atómico) y `POST /api/v1/demo/reset`.
 
-`GET /api/v1/tickets/mine` lista los pases del asistente autenticado, con evento, zona, asiento y estado.
+## Interfaz
 
-## Validación en puerta
+La sala de control arranca en modo oscuro, permite cambiar a claro y abre la paleta de comandos con `Cmd+K` / `Ctrl+K`.
 
-`POST /api/v1/gates/{gateId}/validate` abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y comprueba zona, revocación, caducidad, firma, aforo y reentrada. Acepta `action: "entry" | "exit"` cuando la zona permite reentrada.
-
-`POST /api/v1/gates/{gateId}/sync-offline` reconcilia un lote de lecturas `{ client_scan_id, qr_payload, action, scanned_at }` en una transacción, evita dobles concesiones y devuelve el estado de cada elemento.
-
-## Directo, métricas y demo
-
-`GET /api/v1/events/{eventId}/stream` emite `text/event-stream` con `access_validated`, `capacity_updated`, `security_alert` y `heartbeat`. Cabeceras: `Cache-Control: no-cache` y `X-Accel-Buffering: no`. Roles: organización y puerta.
-
-`GET /api/v1/events/{eventId}/metrics` devuelve ocupación por zona, ritmo de accesos por minuto, desglose de rechazos, rendimiento por puerta y alertas recientes.
-
-Con `DEMO_MODE=true`, organización puede lanzar `POST /api/v1/events/{eventId}/simulate-rush` (50 goroutines contra el validador atómico) y `POST /api/v1/demo/reset` para volver a la semilla.
-
-Resultados posibles: `granted`, `rejected_expired_qr`, `rejected_already_used`, `rejected_wrong_zone`, `rejected_revoked`, `rejected_invalid_qr`, `rejected_capacity_full`.
-
-## API principal
-
-- `POST /api/v1/auth/login`
-- `POST /api/v1/auth/logout`
-- `GET /api/v1/auth/me`
-- CRUD de eventos, zonas, puertas y billetes bajo `/api/v1`
-- `GET /api/v1/tickets/mine`
-- `POST /api/v1/tickets/{ticketId}/revoke`
-- `POST /api/v1/gates/{gateId}/sync-offline`
-- `GET /api/v1/events/{eventId}/stream`
-- `GET /api/v1/events/{eventId}/metrics`
-- `POST /api/v1/events/{eventId}/simulate-rush`
-- `POST /api/v1/demo/reset`
-
-Roles:
-
-- `organizador`: gestión completa
-- `operario_puerta`: consulta operativa y validación
-- `asistente`: sus billetes y su QR
+- `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo
+- `/scanner` y `/scanner/:gateId`: escáner PWA con cola IndexedDB
+- `/control` y `/events/:id/live`: sala de control en directo
+- `/demo-live`: Modo Evento en Directo a pantalla partida
+- `/audit` y `/events/:id/audit`: **Auditoría e Integraciones**, con **Exportar CSV** y **Probar sincronización firmada (demo)**
 
 ## Pruebas
 
@@ -147,19 +141,11 @@ cd ../web
 npm run lint
 npm test -- --watch=false
 npm run build
+npx playwright test
 ```
 
-Las pruebas de Go incluyen el motor de 15 segundos, un caso concurrente con 20 goroutines sobre el mismo billete, el hub SSE, la agregación de métricas y la avalancha de 50 goroutines.
-
-## Interfaz
-
-La sala de control arranca en modo oscuro, permite cambiar a claro (se guarda en `localStorage`) y abre la paleta de comandos con `Cmd+K` / `Ctrl+K`. Desde ahí se buscan eventos, zonas, puertas y acciones rápidas.
-
-- `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo, cuenta atrás y copia o congelado del código.
-- `/scanner` y `/scanner/:gateId`: escáner de puerta con cámara, lectura manual, modos entrada/salida, aviso visual y cola IndexedDB. El manifiesto PWA está en `manifest.webmanifest`.
-- `/control` y `/events/:id/live`: sala de control en directo con distintivo «EN DIRECTO», tarjetas de aforo, tres gráficas ECharts, feed de lecturas y alertas.
-- `/demo-live`: Modo Evento en Directo a pantalla partida, con pase rotativo, torno, QR caducado, doble entrada simultánea, avalancha de 50 accesos y reinicio de la demo.
+Las pruebas de Go cubren el motor de 15 segundos, 20 goroutines sobre el mismo billete, SSE, métricas, la avalancha de 50 accesos, la firma HMAC, el rechazo de firmas inválidas, la idempotencia del webhook y la exportación CSV.
 
 ## Despliegue previsto
 
-La API está pensada para un contenedor con `livez`/`readyz`. La web estática puede servirse detrás de un hosting de ficheros con reescritura a `index.html` y proxy de `/api`. La cookie `__session` es compatible con ese modelo.
+Lee [docs/despliegue.md](docs/despliegue.md). El destino es Cloud Run (`pase-api`), Firebase Hosting (`pase-web-demo`) y Neon PostgreSQL con el host directo. `firebase.json` reescribe `/api/**`, `/livez`, `/readyz`, `/docs` y `/openapi.yaml` y conserva la cookie `__session`. Los scripts de `infra/deploy/` no despliegan nada salvo ensayo; esta entrega no publica ningún entorno.
