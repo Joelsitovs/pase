@@ -41,3 +41,6 @@ Thumbs.db
 /apps/web/playwright-report/
 /apps/web/blob-report/
 /apps/web/playwright/.cache/
+
+# k6
+/loadtest/k6-summary.json

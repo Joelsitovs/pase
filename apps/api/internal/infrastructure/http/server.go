@@ -8,6 +8,7 @@ import (
 
 	"github.com/Joelsitovs/pase/apps/api/internal/application"
 	"github.com/Joelsitovs/pase/apps/api/internal/domain"
+	"github.com/Joelsitovs/pase/apps/api/internal/observability"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -37,10 +38,18 @@ type Server struct {
 	transfers *application.TransferService
 	security  *application.SecurityService
 	passes    *application.PassService
+	metrics   *observability.Registry
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
-	return &Server{cfg: cfg, pool: pool, auth: auth, catalog: catalog, validate: validate}
+	return &Server{cfg: cfg, pool: pool, auth: auth, catalog: catalog, validate: validate, metrics: observability.New()}
+}
+
+func (s *Server) WithObservability(metrics *observability.Registry) *Server {
+	if metrics != nil {
+		s.metrics = metrics
+	}
+	return s
 }
 
 func (s *Server) WithLive(live *application.LiveService, demo *application.DemoService) *Server {
@@ -76,9 +85,11 @@ func (s *Server) Handler() http.Handler {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(s.cors)
+	r.Use(s.metricsMiddleware)
 
 	r.Get("/livez", s.livez)
 	r.Get("/readyz", s.readyz)
+	r.Get("/metrics", s.prometheusMetrics)
 	r.Get("/openapi.yaml", s.openAPISpec)
 	r.Get("/docs", s.scalarDocs)
 
@@ -139,6 +150,7 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/events/{eventID}/webhooks", s.listWebhooks)
 			r.Post("/events/{eventID}/webhooks/simulate", s.simulateWebhook)
 			r.Get("/events/{eventID}/metrics", s.eventMetrics)
+			r.Get("/observability/summary", s.observabilitySummary)
 			r.Get("/events/{eventID}/stream", s.eventStream)
 			r.Post("/events/{eventID}/simulate-rush", s.simulateRush)
 			r.Get("/demo/status", s.demoStatus)
@@ -543,11 +555,14 @@ func (s *Server) validateGate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	started := time.Now()
 	outcome, err := s.validate.ValidateAction(r.Context(), id, actor.ID, body.Payload, body.Action, time.Now().UTC())
+	elapsed := time.Since(started)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
+	s.observeValidation(outcome.Action, outcome.Result, elapsed)
 	if s.live != nil {
 		s.live.AfterValidation(r.Context(), outcome)
 	}
@@ -596,7 +611,9 @@ func (s *Server) syncOffline(w http.ResponseWriter, r *http.Request) {
 			ScannedAt:    item.ScannedAt,
 		})
 	}
+	started := time.Now()
 	results, err := s.validate.SyncOffline(r.Context(), id, actor.ID, items)
+	elapsed := time.Since(started)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -619,6 +636,7 @@ func (s *Server) syncOffline(w http.ResponseWriter, r *http.Request) {
 				outcome := domain.ValidationOutcome{
 					Result: item.Result, Action: item.Action, Reason: item.Reason, Ticket: item.Ticket, Log: *item.Log,
 				}
+				s.observeValidation(item.Action, item.Result, elapsed)
 				if s.live != nil {
 					s.live.AfterValidation(r.Context(), outcome)
 				}

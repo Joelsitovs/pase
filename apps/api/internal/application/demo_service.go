@@ -8,6 +8,7 @@ import (
 
 	"github.com/Joelsitovs/pase/apps/api/internal/domain"
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
+	"github.com/Joelsitovs/pase/apps/api/internal/observability"
 	"github.com/google/uuid"
 )
 
@@ -46,6 +47,7 @@ type DemoService struct {
 	qr       *crypto.Engine
 	resetter DemoResetter
 	clock    Clock
+	metrics  *observability.Registry
 }
 
 func NewDemoService(enabled bool, catalog DemoCatalog, validate AccessValidator, live *LiveService, qr *crypto.Engine, resetter DemoResetter, clock Clock) *DemoService {
@@ -54,6 +56,11 @@ func NewDemoService(enabled bool, catalog DemoCatalog, validate AccessValidator,
 
 func (s *DemoService) WithSecurity(security *SecurityService) *DemoService {
 	s.security = security
+	return s
+}
+
+func (s *DemoService) WithObservability(metrics *observability.Registry) *DemoService {
+	s.metrics = metrics
 	return s
 }
 
@@ -124,10 +131,15 @@ func (s *DemoService) SimulateRush(ctx context.Context, actor domain.User, event
 		job := job
 		go func() {
 			defer wg.Done()
+			started := time.Now()
 			outcome, verr := s.validate.ValidateAction(ctx, job.gateID, actor.ID, job.payload, domain.ActionEntry, s.clock.Now())
+			elapsed := time.Since(started)
 			if verr != nil {
 				invalid.Add(1)
 				return
+			}
+			if s.metrics != nil {
+				s.metrics.ObserveValidation(string(outcome.Action), string(outcome.Result), elapsed)
 			}
 			if s.live != nil {
 				s.live.AfterValidation(ctx, outcome)
