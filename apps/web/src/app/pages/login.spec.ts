@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { LucideIconProvider, LUCIDE_ICONS, Radio, ShieldCheck, Ticket } from 'lucide-angular';
+import { Activity, Database, LucideIconProvider, LUCIDE_ICONS, Timer } from 'lucide-angular';
 
 import { LoginPage } from './login';
 
@@ -13,7 +13,7 @@ describe('LoginPage', () => {
         {
           provide: LUCIDE_ICONS,
           multi: true,
-          useValue: new LucideIconProvider({ Radio, ShieldCheck, Ticket }),
+          useValue: new LucideIconProvider({ Activity, Database, Timer }),
         },
       ],
     }).compileComponents();

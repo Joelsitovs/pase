@@ -15,6 +15,7 @@ import {
   SecurityAlert,
   ZoneOccupancy,
 } from '../core/models';
+import { formatEs, formatOccupancy } from '../core/format';
 import { LiveCharts } from './live-charts';
 
 type FeedFilter = 'todos' | 'granted' | 'rechazos';
@@ -40,18 +41,40 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
     </section>
 
     @if (metrics(); as data) {
+      <div class="kpi-strip">
+        <article class="kpi-card">
+          <small>Dentro ahora</small>
+          <div class="kpi-value">{{ formatEs(kpis().inside) }}</div>
+        </article>
+        <article class="kpi-card">
+          <small>Aforo total</small>
+          <div class="kpi-value">{{ formatEs(kpis().capacity) }}</div>
+        </article>
+        <article class="kpi-card">
+          <small>Concedidos</small>
+          <div class="kpi-value">{{ formatEs(kpis().granted) }}</div>
+        </article>
+        <article class="kpi-card">
+          <small>Rechazos</small>
+          <div class="kpi-value">{{ formatEs(kpis().rejected) }}</div>
+        </article>
+      </div>
+
       <div class="zone-cards">
         @for (zone of data.zones; track zone.zone_id) {
           <article class="zone-card" [attr.data-tone]="tone(zone)">
             <header>
-              <span class="swatch" [style.background]="zone.color_hex"></span>
-              <strong>{{ zone.name }}</strong>
+              <span>
+                <span class="swatch" [style.background]="zone.color_hex"></span>
+                <strong>{{ zone.name }}</strong>
+              </span>
+              <span class="percent-badge">{{ zone.percent.toFixed(1) }}%</span>
             </header>
-            <p class="zone-count">{{ zone.current_inside }} / {{ zone.capacity }}</p>
+            <p class="zone-count">{{ formatOccupancy(zone.current_inside, zone.capacity) }}</p>
             <div class="meter">
               <span [style.width.%]="Math.min(zone.percent, 100)"></span>
             </div>
-            <small>{{ zone.percent.toFixed(1) }}% · {{ toneLabel(zone) }}</small>
+            <small>{{ toneLabel(zone) }}</small>
           </article>
         }
       </div>
@@ -75,7 +98,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                   <strong>{{ resultLabel(log.result) }}</strong>
                   <small>{{ log.reason }}</small>
                 </div>
-                <small>{{ log.scannedAt | date: 'HH:mm:ss' }}</small>
+                <small class="feed-time">{{ log.scannedAt | date: 'HH:mm:ss' }}</small>
               </li>
             } @empty {
               <li class="muted">Aún no hay lecturas en este filtro.</li>
@@ -92,7 +115,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                   <strong>{{ alert.kind === 'cloning_attempt' ? 'Posible clonado' : 'Aforo alto' }}</strong>
                   <small>{{ alert.message }}</small>
                 </div>
-                <small>{{ alert.created_at | date: 'HH:mm:ss' }}</small>
+                <small class="feed-time">{{ alert.created_at | date: 'HH:mm:ss' }}</small>
               </li>
             } @empty {
               <li class="muted">Sin alertas activas.</li>
@@ -106,7 +129,7 @@ type FeedFilter = 'todos' | 'granted' | 'rechazos';
                   <strong>{{ gate.name }}</strong>
                   <small>{{ gate.granted }} concedidas · {{ gate.rejected }} rechazos</small>
                 </div>
-                <small>{{ gate.total }}</small>
+                <small class="feed-time">{{ formatEs(gate.total) }}</small>
               </li>
             }
           </ul>
@@ -126,6 +149,20 @@ export class ControlPage implements OnInit, OnDestroy {
   readonly status = signal<StreamStatus>('connecting');
   readonly filter = signal<FeedFilter>('todos');
   readonly Math = Math;
+  readonly formatEs = formatEs;
+  readonly formatOccupancy = formatOccupancy;
+
+  readonly kpis = computed(() => {
+    const data = this.metrics();
+    const zones = data?.zones ?? [];
+    const timeline = data?.timeline ?? [];
+    return {
+      inside: zones.reduce((sum, zone) => sum + zone.current_inside, 0),
+      capacity: zones.reduce((sum, zone) => sum + zone.capacity, 0),
+      granted: timeline.reduce((sum, bucket) => sum + bucket.granted, 0),
+      rejected: timeline.reduce((sum, bucket) => sum + bucket.rejected, 0),
+    };
+  });
 
   private stream: LiveStreamHandle | null = null;
   private refreshTimer: number | null = null;

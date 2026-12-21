@@ -32,12 +32,26 @@ export class LiveCharts {
   private palette() {
     const dark = this.theme.theme() === 'dark';
     return {
-      text: dark ? '#93a4bb' : '#57534e',
-      split: dark ? '#223049' : '#d6d0c4',
-      granted: dark ? '#22d3ee' : '#0f766e',
+      text: dark ? '#d6d3cd' : '#3f3f46',
+      split: dark ? '#292825' : '#eae7e0',
+      granted: dark ? '#10b981' : '#047857',
       rejected: dark ? '#fb7185' : '#be123c',
-      inside: dark ? '#34d399' : '#047857',
-      capacity: dark ? '#334155' : '#d6d0c4',
+      inside: dark ? '#ea580c' : '#c2410c',
+      capacity: dark ? '#292825' : '#e7e5e4',
+      tooltipBg: dark ? '#191918' : '#ffffff',
+      tooltipBorder: dark ? '#292825' : '#e6e3dc',
+      donut: dark
+        ? ['#ea580c', '#f59e0b', '#c4c1b8', '#fb7185', '#9a968c']
+        : ['#c2410c', '#d97706', '#52525b', '#be123c', '#78716c'],
+    };
+  }
+
+  private tooltip(colors: ReturnType<LiveCharts['palette']>) {
+    return {
+      backgroundColor: colors.tooltipBg,
+      borderColor: colors.tooltipBorder,
+      borderWidth: 1,
+      textStyle: { color: colors.text, fontFamily: 'Inter, sans-serif' },
     };
   }
 
@@ -47,7 +61,7 @@ export class LiveCharts {
     const timeline = metrics?.timeline ?? [];
     return {
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis' },
+      tooltip: { trigger: 'axis', ...this.tooltip(colors) },
       legend: { data: ['Concedidos', 'Rechazos'], top: 0, textStyle: { color: colors.text } },
       grid: { left: 40, right: 16, top: 42, bottom: 58 },
       dataZoom: [{ type: 'inside' }, { type: 'slider', height: 16, bottom: 6 }],
@@ -57,24 +71,31 @@ export class LiveCharts {
           new Date(item.bucket).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
         ),
         axisLabel: { color: colors.text },
+        axisLine: { lineStyle: { color: colors.split } },
       },
-      yAxis: { type: 'value', axisLabel: { color: colors.text }, splitLine: { lineStyle: { color: colors.split } } },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: colors.text },
+        splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
+      },
       series: [
         {
           type: 'line',
           name: 'Concedidos',
           smooth: true,
-          areaStyle: { opacity: 0.18 },
+          areaStyle: { opacity: 0.16, color: colors.granted },
           data: timeline.map((item) => item.granted),
           itemStyle: { color: colors.granted },
+          lineStyle: { width: 2 },
         },
         {
           type: 'line',
           name: 'Rechazos',
           smooth: true,
-          areaStyle: { opacity: 0.12 },
+          areaStyle: { opacity: 0.1, color: colors.rejected },
           data: timeline.map((item) => item.rejected),
           itemStyle: { color: colors.rejected },
+          lineStyle: { width: 2 },
         },
       ],
     };
@@ -85,14 +106,14 @@ export class LiveCharts {
     const colors = this.palette();
     return {
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'axis' },
+      tooltip: { trigger: 'axis', ...this.tooltip(colors) },
       legend: { data: ['Ocupación', 'Libre'], top: 0, textStyle: { color: colors.text } },
       grid: { left: 110, right: 28, top: 42, bottom: 24 },
       xAxis: {
         type: 'value',
         max: 100,
         axisLabel: { color: colors.text, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: colors.split } },
+        splitLine: { lineStyle: { color: colors.split, type: 'dashed' } },
       },
       yAxis: { type: 'category', data: zones.map((z) => z.name), axisLabel: { color: colors.text } },
       series: [
@@ -101,7 +122,7 @@ export class LiveCharts {
           name: 'Ocupación',
           stack: 'occ',
           data: zones.map((z) => Number(z.percent.toFixed(1))),
-          itemStyle: { color: colors.inside },
+          itemStyle: { color: colors.inside, borderRadius: [0, 0, 0, 0] },
         },
         {
           type: 'bar',
@@ -127,7 +148,8 @@ export class LiveCharts {
     ];
     return {
       backgroundColor: 'transparent',
-      tooltip: { trigger: 'item' },
+      tooltip: { trigger: 'item', ...this.tooltip(colors) },
+      color: colors.donut,
       series: [
         {
           type: 'pie',

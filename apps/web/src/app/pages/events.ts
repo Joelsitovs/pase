@@ -18,6 +18,7 @@ import { EVENT_STATUS_LABEL, EventItem } from '../core/models';
       <div>
         <p class="eyebrow">Programación</p>
         <h1>Eventos</h1>
+        <p class="muted">Recintos, aforo y estado operativo de cada cita.</p>
       </div>
       @if (auth.isOrganizer()) {
         <button brnButton class="primary-btn" type="button" (click)="showForm.set(!showForm())">

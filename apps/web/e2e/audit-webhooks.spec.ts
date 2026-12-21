@@ -3,7 +3,7 @@ import { loginAs } from './helpers';
 
 test('auditoría exporta CSV y la demo sincroniza un webhook firmado', async ({ page }) => {
   await loginAs(page, 'Lucía Méndez');
-  await page.getByRole('link', { name: 'Auditoría' }).click();
+  await page.getByRole('link', { name: 'Auditoría y Webhooks' }).click();
   await expect(page.getByRole('heading', { name: 'Auditoría e Integraciones' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Auditoría de accesos' })).toBeVisible();
   await expect(page.locator('table').getByText('Carlos Vega').first()).toBeVisible();
