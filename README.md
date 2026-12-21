@@ -2,7 +2,7 @@
 
 Pase es una plataforma de ticketing y control de accesos en directo. Cada billete lleva un QR rotativo anti-clonado: el código cambia cada 15 segundos y una lectura simultánea del mismo billete nunca concede dos entradas.
 
-Esta entrega cubre la **fase 2**: pase móvil rotativo, escáner de puerta PWA, cola sin conexión y reconciliación, sobre la base de la fase 1 (API Go, PostgreSQL, autenticación por cookie, motor TOTP y sala de control Angular 21).
+Esta entrega cubre la **fase 3**: sala de control en directo con SSE, gráficas ECharts y el Modo Evento en Directo, sobre la fase 2 (pase móvil rotativo, escáner PWA y cola sin conexión) y la fase 1 (API Go, PostgreSQL, autenticación por cookie y motor TOTP).
 
 Todos los eventos, recintos y personas de la semilla son ficticios.
 
@@ -106,6 +106,14 @@ PASE1.<ticket_id>.<step>.<code_hex>
 
 `POST /api/v1/gates/{gateId}/sync-offline` reconcilia un lote de lecturas `{ client_scan_id, qr_payload, action, scanned_at }` en una transacción, evita dobles concesiones y devuelve el estado de cada elemento.
 
+## Directo, métricas y demo
+
+`GET /api/v1/events/{eventId}/stream` emite `text/event-stream` con `access_validated`, `capacity_updated`, `security_alert` y `heartbeat`. Cabeceras: `Cache-Control: no-cache` y `X-Accel-Buffering: no`. Roles: organización y puerta.
+
+`GET /api/v1/events/{eventId}/metrics` devuelve ocupación por zona, ritmo de accesos por minuto, desglose de rechazos, rendimiento por puerta y alertas recientes.
+
+Con `DEMO_MODE=true`, organización puede lanzar `POST /api/v1/events/{eventId}/simulate-rush` (50 goroutines contra el validador atómico) y `POST /api/v1/demo/reset` para volver a la semilla.
+
 Resultados posibles: `granted`, `rejected_expired_qr`, `rejected_already_used`, `rejected_wrong_zone`, `rejected_revoked`, `rejected_invalid_qr`, `rejected_capacity_full`.
 
 ## API principal
@@ -117,6 +125,10 @@ Resultados posibles: `granted`, `rejected_expired_qr`, `rejected_already_used`, 
 - `GET /api/v1/tickets/mine`
 - `POST /api/v1/tickets/{ticketId}/revoke`
 - `POST /api/v1/gates/{gateId}/sync-offline`
+- `GET /api/v1/events/{eventId}/stream`
+- `GET /api/v1/events/{eventId}/metrics`
+- `POST /api/v1/events/{eventId}/simulate-rush`
+- `POST /api/v1/demo/reset`
 
 Roles:
 
@@ -137,7 +149,7 @@ npm test -- --watch=false
 npm run build
 ```
 
-Las pruebas de Go incluyen el motor de 15 segundos y un caso concurrente con 20 goroutines sobre el mismo billete.
+Las pruebas de Go incluyen el motor de 15 segundos, un caso concurrente con 20 goroutines sobre el mismo billete, el hub SSE, la agregación de métricas y la avalancha de 50 goroutines.
 
 ## Interfaz
 
@@ -145,6 +157,8 @@ La sala de control arranca en modo oscuro, permite cambiar a claro (se guarda en
 
 - `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo, cuenta atrás y copia o congelado del código.
 - `/scanner` y `/scanner/:gateId`: escáner de puerta con cámara, lectura manual, modos entrada/salida, aviso visual y cola IndexedDB. El manifiesto PWA está en `manifest.webmanifest`.
+- `/control` y `/events/:id/live`: sala de control en directo con distintivo «EN DIRECTO», tarjetas de aforo, tres gráficas ECharts, feed de lecturas y alertas.
+- `/demo-live`: Modo Evento en Directo a pantalla partida, con pase rotativo, torno, QR caducado, doble entrada simultánea, avalancha de 50 accesos y reinicio de la demo.
 
 ## Despliegue previsto
 

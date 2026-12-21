@@ -1,0 +1,447 @@
+import { DatePipe } from '@angular/common';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import QRCode from 'qrcode';
+import { toast } from 'ngx-sonner';
+import { apiErrorMessage } from '../core/api';
+import { CatalogService } from '../core/catalog.service';
+import { connectLiveStream, LiveStreamHandle, StreamStatus } from '../core/live-stream';
+import { ringDashoffset, rotationState, serverOffsetMs } from '../core/qr-rotation';
+import {
+  ACCESS_RESULT_LABEL,
+  EventItem,
+  GateSnapshot,
+  LiveMetrics,
+  TicketPass,
+  ValidationResponse,
+  ZoneOccupancy,
+} from '../core/models';
+
+const RING = 2 * Math.PI * 54;
+
+interface GateResult {
+  granted: boolean;
+  title: string;
+  detail: string;
+}
+
+@Component({
+  selector: 'app-demo-live',
+  imports: [DatePipe],
+  template: `
+    <section class="page-head">
+      <div>
+        <p class="eyebrow">Experiencia de demostración</p>
+        <h1>Modo Evento en Directo</h1>
+        <p class="muted">Pase rotativo a la izquierda y torno de puerta a la derecha. No hace falta cámara ni teléfono.</p>
+      </div>
+      <span class="live-badge" [class.pulse]="status() === 'live'" [attr.data-status]="status()">
+        {{ status() === 'live' ? 'EN DIRECTO' : 'CONECTANDO' }}
+      </span>
+    </section>
+
+    <div class="demo-live-grid">
+      <section class="card demo-pane">
+        <p class="eyebrow">Pase móvil del asistente</p>
+        @if (pass(); as ticket) {
+          <article class="wallet-pass">
+            <header class="wallet-head">
+              <div>
+                <p class="eyebrow">{{ ticket.event.city }} · {{ ticket.event.venueName }}</p>
+                <h2>{{ ticket.event.name }}</h2>
+              </div>
+              <span class="status" [attr.data-status]="ticket.status">{{ ticket.status === 'checked_in' ? 'Dentro' : 'Válido' }}</span>
+            </header>
+            <dl class="wallet-meta">
+              <div>
+                <dt>Titular</dt>
+                <dd>{{ ticket.holderName }}</dd>
+              </div>
+              <div>
+                <dt>Zona</dt>
+                <dd>{{ ticket.zone.name }}</dd>
+              </div>
+            </dl>
+            <div class="wallet-qr">
+              <div class="countdown-ring" aria-hidden="true">
+                <svg viewBox="0 0 120 120">
+                  <circle class="ring-track" cx="60" cy="60" r="54"></circle>
+                  <circle
+                    class="ring-value"
+                    cx="60"
+                    cy="60"
+                    r="54"
+                    [attr.stroke-dasharray]="ringCircumference"
+                    [attr.stroke-dashoffset]="dashoffset()"
+                  ></circle>
+                </svg>
+                <strong>{{ remainingSeconds() }}s</strong>
+              </div>
+              <div class="qr-frame" [innerHTML]="qrSvg()"></div>
+            </div>
+            <p class="freshness-badge">Código dinámico activo · Anti-captura</p>
+          </article>
+        }
+
+        <div class="demo-actions">
+          <button type="button" class="primary-btn" [disabled]="busy()" (click)="scanLive()">Escanear QR vivo ahora</button>
+          <button type="button" class="ghost-btn" [disabled]="busy()" (click)="scanExpired()">Intentar colarse con captura caducada</button>
+          <button type="button" class="ghost-btn" [disabled]="busy()" (click)="scanRace()">Intentar doble entrada simultánea</button>
+        </div>
+      </section>
+
+      <section class="card demo-pane">
+        <p class="eyebrow">Torno de puerta + aforo en vivo</p>
+        <h2>{{ gate()?.name || 'Puerta Pista A' }}</h2>
+        <p class="muted">{{ gate()?.zone?.name }} · validación atómica en Go y PostgreSQL</p>
+
+        @if (result(); as banner) {
+          <div class="gate-result" [class.granted]="banner.granted" [class.denied]="!banner.granted">
+            <p class="overlay-kicker">{{ banner.title }}</p>
+            <h3>{{ banner.detail }}</h3>
+          </div>
+        } @else {
+          <div class="gate-result idle">
+            <p class="overlay-kicker">TORNO EN ESPERA</p>
+            <h3>Pulsa un botón del pase para validar.</h3>
+          </div>
+        }
+
+        <div class="zone-cards compact">
+          @for (zone of zones(); track zone.zone_id) {
+            <article class="zone-card" [attr.data-tone]="tone(zone.percent)">
+              <strong>{{ zone.name }}</strong>
+              <p class="zone-count">{{ zone.current_inside }} / {{ zone.capacity }}</p>
+            </article>
+          }
+        </div>
+
+        <div class="demo-actions">
+          <button type="button" class="primary-btn rush-btn" [disabled]="busy() || !demoEnabled()" (click)="simulateRush()">
+            Simular avalancha en puerta (50 accesos)
+          </button>
+          <button type="button" class="ghost-btn" [disabled]="busy() || !demoEnabled()" (click)="resetDemo()">Reiniciar demo</button>
+        </div>
+        @if (rushNote()) {
+          <p class="muted">{{ rushNote() }}</p>
+        }
+
+        <h3 class="subhead">Últimas lecturas</h3>
+        <ul class="stack-list live-feed">
+          @for (item of feed(); track item.id) {
+            <li>
+              <div>
+                <strong>{{ resultLabel(item.result) }}</strong>
+                <small>{{ item.reason }}</small>
+              </div>
+              <small>{{ item.scannedAt | date: 'HH:mm:ss' }}</small>
+            </li>
+          } @empty {
+            <li class="muted">Todavía no hay lecturas en esta sesión.</li>
+          }
+        </ul>
+      </section>
+    </div>
+  `,
+})
+export class DemoLivePage implements OnInit, OnDestroy {
+  private readonly catalog = inject(CatalogService);
+  private readonly sanitizer = inject(DomSanitizer);
+
+  readonly pass = signal<TicketPass | null>(null);
+  readonly event = signal<EventItem | null>(null);
+  readonly gate = signal<GateSnapshot | null>(null);
+  readonly metrics = signal<LiveMetrics | null>(null);
+  readonly qrSvg = signal<SafeHtml | null>(null);
+  readonly remainingSeconds = signal(15);
+  readonly progress = signal(1);
+  readonly dashoffset = computed(() => ringDashoffset(this.progress(), RING));
+  readonly ringCircumference = RING;
+  readonly result = signal<GateResult | null>(null);
+  readonly busy = signal(false);
+  readonly demoEnabled = signal(false);
+  readonly status = signal<StreamStatus>('connecting');
+  readonly rushNote = signal('');
+  readonly payload = signal('');
+
+  readonly zones = computed<ZoneOccupancy[]>(() => this.metrics()?.zones ?? []);
+  readonly feed = computed(() =>
+    (this.metrics()?.recent_scans ?? []).map((log) => ({
+      id: String((log as { id?: string }).id ?? ''),
+      result: String((log as { result?: string }).result ?? ''),
+      reason: String((log as { reason?: string }).reason ?? ''),
+      scannedAt: String((log as { scannedAt?: string; scanned_at?: string }).scannedAt ?? (log as { scanned_at?: string }).scanned_at ?? ''),
+    })),
+  );
+
+  private validUntil = '';
+  private stepSeconds = 15;
+  private offsetMs = 0;
+  private tickTimer: number | null = null;
+  private refreshTimer: number | null = null;
+  private stream: LiveStreamHandle | null = null;
+  private alive = true;
+
+  resultLabel(result: string): string {
+    return ACCESS_RESULT_LABEL[result] ?? result;
+  }
+
+  tone(percent: number): string {
+    if (percent >= 95) {
+      return 'red';
+    }
+    if (percent >= 85) {
+      return 'amber';
+    }
+    return 'normal';
+  }
+
+  async ngOnInit(): Promise<void> {
+    try {
+      const demo = await this.catalog.demoStatus();
+      this.demoEnabled.set(demo.enabled);
+      await this.bootstrap();
+      this.tickTimer = window.setInterval(() => this.tick(), 200);
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.alive = false;
+    this.stream?.close();
+    if (this.tickTimer !== null) {
+      window.clearInterval(this.tickTimer);
+    }
+    if (this.refreshTimer !== null) {
+      window.clearTimeout(this.refreshTimer);
+    }
+  }
+
+  async scanLive(): Promise<void> {
+    const payload = this.payload();
+    if (!payload) {
+      toast.error('El pase todavía no tiene un código vivo');
+      return;
+    }
+    await this.validate(payload);
+  }
+
+  async scanExpired(): Promise<void> {
+    const ticket = this.pass();
+    if (!ticket) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      const expired = await this.catalog.expiredToken(ticket.id);
+      await this.validate(expired.payload, false);
+      toast.error('ACCESO DENEGADO · QR caducado (anti-clonado)');
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async scanRace(): Promise<void> {
+    const gate = this.gate();
+    const payload = this.payload();
+    if (!gate || !payload) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      const [first, second] = await Promise.all([
+        this.catalog.validateGate(gate.id, payload, 'entry'),
+        this.catalog.validateGate(gate.id, payload, 'entry'),
+      ]);
+      const granted = [first, second].filter((item) => item.result === 'granted').length;
+      const used = [first, second].filter((item) => item.result === 'rejected_already_used').length;
+      this.result.set({
+        granted: granted === 1,
+        title: granted === 1 ? '1 PERMITIDO / 1 RECHAZADO' : 'RESULTADO DE CARRERA',
+        detail: `${granted} permitido / ${used} rechazado por ya usado`,
+      });
+      toast.message(`Doble entrada simultánea: ${granted} permitido / ${used} rechazado por ya usado`);
+      await this.reloadMetrics();
+      await this.refreshPass();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async simulateRush(): Promise<void> {
+    const event = this.event();
+    if (!event) {
+      return;
+    }
+    this.busy.set(true);
+    try {
+      const summary = await this.catalog.simulateRush(event.id);
+      this.rushNote.set(
+        `Avalancha: ${summary.granted} concedidos, ${summary.rejected_already_used} ya usados, ${summary.rejected_expired_qr} QR caducados, ${summary.rejected_wrong_zone} zona incorrecta · ${summary.duration_ms} ms`,
+      );
+      toast.success('Avalancha simulada en puerta');
+      await this.reloadMetrics();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async resetDemo(): Promise<void> {
+    this.busy.set(true);
+    try {
+      await this.catalog.demoReset();
+      this.result.set(null);
+      this.rushNote.set('');
+      toast.success('Demo reiniciada');
+      await this.bootstrap();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async bootstrap(): Promise<void> {
+    const events = await this.catalog.listEvents();
+    const live = events.find((item) => item.slug === 'noche-sonora-madrid-2026') ?? events.find((item) => item.status === 'live') ?? events[0];
+    this.event.set(live ?? null);
+    const passes = await this.catalog.listMyTickets();
+    const selected =
+      passes.find((item) => item.holderEmail === 'asistente@pase.example.test' && item.event.slug === 'noche-sonora-madrid-2026') ??
+      passes.find((item) => item.event.id === live?.id && item.status !== 'revoked') ??
+      passes[0] ??
+      null;
+    this.pass.set(selected);
+    if (live) {
+      const gates = await this.catalog.listVisibleGates();
+      const gate =
+        gates.find((item) => item.eventId === live.id && item.zone.id === selected?.zoneId && item.status === 'active') ??
+        gates.find((item) => item.eventId === live.id && item.status === 'active') ??
+        null;
+      this.gate.set(gate);
+      await this.reloadMetrics();
+      this.stream?.close();
+      this.stream = connectLiveStream(
+        live.id,
+        (event) => {
+          if (event.type === 'security_alert') {
+            toast.warning(String(event.payload['message'] ?? 'Alerta de seguridad'));
+          }
+          if (event.type !== 'heartbeat') {
+            void this.reloadMetrics();
+          }
+        },
+        (status) => this.status.set(status),
+      );
+    }
+    await this.refreshToken();
+  }
+
+  private async validate(payload: string, manageBusy = true): Promise<void> {
+    const gate = this.gate();
+    if (!gate) {
+      toast.error('No hay una puerta activa para este pase');
+      return;
+    }
+    if (manageBusy) {
+      this.busy.set(true);
+    }
+    try {
+      const response = await this.catalog.validateGate(gate.id, payload, 'entry');
+      this.applyResult(response);
+      await this.reloadMetrics();
+      await this.refreshPass();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    } finally {
+      if (manageBusy) {
+        this.busy.set(false);
+      }
+    }
+  }
+
+  private applyResult(response: ValidationResponse): void {
+    const granted = response.result === 'granted';
+    const denied =
+      response.result === 'rejected_expired_qr'
+        ? 'ACCESO DENEGADO · QR caducado (anti-clonado)'
+        : `ACCESO DENEGADO · ${ACCESS_RESULT_LABEL[response.result] ?? response.reason}`;
+    this.result.set({
+      granted,
+      title: granted ? 'ACCESO PERMITIDO' : 'ACCESO DENEGADO',
+      detail: granted ? `${response.ticket?.holderName ?? 'Titular verificado'} · ${response.reason}` : denied,
+    });
+  }
+
+  private async refreshPass(): Promise<void> {
+    const current = this.pass();
+    if (!current) {
+      return;
+    }
+    const ticket = await this.catalog.getTicket(current.id);
+    this.pass.set({ ...current, ...ticket });
+  }
+
+  private async reloadMetrics(): Promise<void> {
+    const event = this.event();
+    if (!event) {
+      return;
+    }
+    this.metrics.set(await this.catalog.metrics(event.id));
+  }
+
+  private async refreshToken(): Promise<void> {
+    const ticket = this.pass();
+    if (!this.alive || !ticket || ticket.status === 'revoked') {
+      return;
+    }
+    try {
+      const token = await this.catalog.qrToken(ticket.id);
+      if (!this.alive) {
+        return;
+      }
+      this.payload.set(token.payload);
+      this.validUntil = token.validUntil;
+      this.stepSeconds = token.stepSeconds || 15;
+      this.offsetMs = serverOffsetMs(token.serverTime, Date.now());
+      const svg = await QRCode.toString(token.payload, {
+        type: 'svg',
+        margin: 1,
+        width: 240,
+        color: { dark: '#041016', light: '#f8fafc' },
+        errorCorrectionLevel: 'M',
+      });
+      this.qrSvg.set(this.sanitizer.bypassSecurityTrustHtml(svg));
+      this.tick();
+      this.scheduleRefresh();
+    } catch (err) {
+      if (this.alive) {
+        toast.error(apiErrorMessage(err));
+      }
+    }
+  }
+
+  private tick(): void {
+    const state = rotationState(this.validUntil, this.stepSeconds, Date.now(), this.offsetMs);
+    this.remainingSeconds.set(state.remainingSeconds);
+    this.progress.set(state.progress);
+    if (state.expired) {
+      void this.refreshToken();
+    }
+  }
+
+  private scheduleRefresh(): void {
+    if (this.refreshTimer !== null) {
+      window.clearTimeout(this.refreshTimer);
+    }
+    const state = rotationState(this.validUntil, this.stepSeconds, Date.now(), this.offsetMs);
+    this.refreshTimer = window.setTimeout(() => void this.refreshToken(), Math.max(state.remainingMs, 400));
+  }
+}

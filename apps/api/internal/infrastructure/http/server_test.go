@@ -16,6 +16,8 @@ import (
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
 	httpinfra "github.com/Joelsitovs/pase/apps/api/internal/infrastructure/http"
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/postgres"
+	"github.com/Joelsitovs/pase/apps/api/internal/realtime"
+	"github.com/Joelsitovs/pase/apps/api/internal/seed"
 	"github.com/google/uuid"
 )
 
@@ -54,13 +56,17 @@ func TestHealthAndLoginCookie(t *testing.T) {
 		postgres.Events{Store: store}, postgres.Zones{Store: store}, postgres.Gates{Store: store},
 		postgres.Tickets{Store: store}, postgres.AccessLogs{Store: store}, clock, qr,
 	)
-	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, postgres.NewValidator(store, qr))
+	hub := realtime.NewHub()
+	liveSvc := application.NewLiveService(store, hub, clock)
+	validator := postgres.NewValidator(store, qr)
+	demo := application.NewDemoService(true, store, validator, liveSvc, qr, seed.Resetter{Store: store}, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true}, pool, auth, catalog, validator).WithLive(liveSvc, demo)
 	h := srv.Handler()
 
-	live := httptest.NewRecorder()
-	h.ServeHTTP(live, httptest.NewRequest(http.MethodGet, "/livez", nil))
-	if live.Code != 200 {
-		t.Fatalf("livez %d", live.Code)
+	livez := httptest.NewRecorder()
+	h.ServeHTTP(livez, httptest.NewRequest(http.MethodGet, "/livez", nil))
+	if livez.Code != 200 {
+		t.Fatalf("livez %d", livez.Code)
 	}
 	ready := httptest.NewRecorder()
 	h.ServeHTTP(ready, httptest.NewRequest(http.MethodGet, "/readyz", nil))
@@ -121,7 +127,11 @@ func setupAPI(t *testing.T) apiEnv {
 		postgres.Events{Store: store}, postgres.Zones{Store: store}, postgres.Gates{Store: store},
 		postgres.Tickets{Store: store}, postgres.AccessLogs{Store: store}, clock, qr,
 	)
-	srv := httpinfra.NewServer(httpinfra.Config{}, pool, auth, catalog, postgres.NewValidator(store, qr))
+	validator := postgres.NewValidator(store, qr)
+	hub := realtime.NewHub()
+	live := application.NewLiveService(store, hub, clock)
+	demo := application.NewDemoService(true, store, validator, live, qr, seed.Resetter{Store: store}, clock)
+	srv := httpinfra.NewServer(httpinfra.Config{DemoMode: true}, pool, auth, catalog, validator).WithLive(live, demo)
 	return apiEnv{handler: srv.Handler(), store: store, qr: qr}
 }
 
