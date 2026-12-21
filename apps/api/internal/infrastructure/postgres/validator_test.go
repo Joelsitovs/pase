@@ -86,11 +86,15 @@ func setupFixture(t *testing.T, allowReentry bool, capacity int) fixture {
 	if err := store.CreateEvent(ctx, event); err != nil {
 		t.Fatal(err)
 	}
-	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Pista", Code: "P1", Capacity: capacity, ColorHex: "#22D3EE", AllowReentry: allowReentry, CreatedAt: now}
+	policy := domain.ReentryNone
+	if allowReentry {
+		policy = domain.ReentryUnlimited
+	}
+	zone := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Pista", Code: "P1", Capacity: capacity, ColorHex: "#22D3EE", AllowReentry: allowReentry, ReentryPolicy: policy, CreatedAt: now}
 	if err := store.CreateZone(ctx, zone); err != nil {
 		t.Fatal(err)
 	}
-	other := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Grada", Code: "G1", Capacity: capacity, ColorHex: "#A78BFA", AllowReentry: false, CreatedAt: now}
+	other := domain.Zone{ID: uuid.New(), EventID: event.ID, Name: "Grada", Code: "G1", Capacity: capacity, ColorHex: "#A78BFA", AllowReentry: false, ReentryPolicy: domain.ReentryNone, CreatedAt: now}
 	if err := store.CreateZone(ctx, other); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +137,7 @@ func TestConcurrentScanExactlyOneGranted(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func() {
 			defer wg.Done()
-			out, err := fx.validator.Validate(context.Background(), fx.gate.ID, fx.operator.ID, payload, time.Now().UTC())
+			out, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
 			if err != nil {
 				t.Errorf("validate: %v", err)
 				return
@@ -333,5 +337,158 @@ func TestInvalidSignatureRejected(t *testing.T) {
 	}
 	if out.Result != domain.ResultRejectedInvalidQR {
 		t.Fatalf("got %s", out.Result)
+	}
+}
+
+func setupFixturePolicy(t *testing.T, policy domain.ReentryPolicy, maxReentries, capacity int) fixture {
+	t.Helper()
+	fx := setupFixture(t, policy.AllowsReentry(), capacity)
+	fx.zone.ReentryPolicy = policy
+	fx.zone.MaxReentries = maxReentries
+	fx.zone.AllowReentry = policy.AllowsReentry()
+	if err := fx.store.UpdateZone(context.Background(), fx.zone); err != nil {
+		t.Fatal(err)
+	}
+	return fx
+}
+
+func TestExitDecrementsLiveOccupancy(t *testing.T) {
+	fx := setupFixturePolicy(t, domain.ReentryUnlimited, 0, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	now := time.Now().UTC()
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+
+	entry, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Result != domain.ResultGranted {
+		t.Fatalf("entry %+v", entry)
+	}
+	inside, err := fx.store.CountInside(context.Background(), fx.zone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inside != 1 {
+		t.Fatalf("expected occupancy 1 after entry, got %d", inside)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	exit, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exit.Result != domain.ResultGranted || exit.Action != domain.ActionExit {
+		t.Fatalf("exit %+v", exit)
+	}
+	if exit.Ticket == nil || exit.Ticket.Status != domain.TicketCheckedOut {
+		t.Fatalf("expected checked_out, got %+v", exit.Ticket)
+	}
+	inside, err = fx.store.CountInside(context.Background(), fx.zone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inside != 0 {
+		t.Fatalf("expected occupancy 0 after exit, got %d", inside)
+	}
+
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	again, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Result != domain.ResultRejectedAlreadyUsed {
+		t.Fatalf("exit while outside should be rejected, got %+v", again)
+	}
+}
+
+func TestReentryPolicyNoneRejectsReturn(t *testing.T) {
+	fx := setupFixturePolicy(t, domain.ReentryNone, 0, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	now := time.Now().UTC()
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+	if _, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, now); err != nil {
+		t.Fatal(err)
+	}
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	exit, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exit.Result != domain.ResultGranted {
+		t.Fatalf("exit %+v", exit)
+	}
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	reentry, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reentry.Result != domain.ResultRejectedReentryNotAllowed || reentry.Reason != domain.ReentryNotAllowedReason {
+		t.Fatalf("none policy %+v", reentry)
+	}
+}
+
+func TestReentryPolicyLimitedAllowsOnce(t *testing.T) {
+	fx := setupFixturePolicy(t, domain.ReentryLimited, 1, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	now := time.Now().UTC()
+	payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, now)
+	if _, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, now); err != nil {
+		t.Fatal(err)
+	}
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	if _, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	first, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Result != domain.ResultGranted || first.Ticket == nil || first.Ticket.ReentriesUsed != 1 {
+		t.Fatalf("first reentry %+v", first)
+	}
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	if _, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+	second, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Result != domain.ResultRejectedReentryLimit || second.Reason != domain.ReentryLimitReason {
+		t.Fatalf("limited policy %+v", second)
+	}
+}
+
+func TestReentryPolicyUnlimitedAllowsRepeatedReturns(t *testing.T) {
+	fx := setupFixturePolicy(t, domain.ReentryUnlimited, 0, 50)
+	ticket := issue(t, fx, domain.TicketValid)
+	for i := 0; i < 3; i++ {
+		payload, _, _ := fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+		entry, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if entry.Result != domain.ResultGranted {
+			t.Fatalf("entry %d %+v", i, entry)
+		}
+		payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+		dup, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionEntry, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dup.Result != domain.ResultRejectedAlreadyUsed {
+			t.Fatalf("duplicate entry %d %+v", i, dup)
+		}
+		payload, _, _ = fx.qr.Payload(ticket.ID, ticket.TOTPSecret, time.Now().UTC())
+		exit, err := fx.validator.ValidateAction(context.Background(), fx.gate.ID, fx.operator.ID, payload, domain.ActionExit, time.Now().UTC())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exit.Result != domain.ResultGranted {
+			t.Fatalf("exit %d %+v", i, exit)
+		}
 	}
 }

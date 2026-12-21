@@ -54,18 +54,40 @@ func (s GateStatus) Valid() bool {
 type TicketStatus string
 
 const (
-	TicketValid     TicketStatus = "valid"
-	TicketCheckedIn TicketStatus = "checked_in"
-	TicketRevoked   TicketStatus = "revoked"
+	TicketValid      TicketStatus = "valid"
+	TicketCheckedIn  TicketStatus = "checked_in"
+	TicketCheckedOut TicketStatus = "checked_out"
+	TicketRevoked    TicketStatus = "revoked"
 )
 
 func (s TicketStatus) Valid() bool {
 	switch s {
-	case TicketValid, TicketCheckedIn, TicketRevoked:
+	case TicketValid, TicketCheckedIn, TicketCheckedOut, TicketRevoked:
 		return true
 	default:
 		return false
 	}
+}
+
+type ReentryPolicy string
+
+const (
+	ReentryNone      ReentryPolicy = "none"
+	ReentryLimited   ReentryPolicy = "limited"
+	ReentryUnlimited ReentryPolicy = "unlimited"
+)
+
+func (p ReentryPolicy) Valid() bool {
+	switch p {
+	case ReentryNone, ReentryLimited, ReentryUnlimited:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p ReentryPolicy) AllowsReentry() bool {
+	return p == ReentryLimited || p == ReentryUnlimited
 }
 
 type AccessAction string
@@ -84,8 +106,16 @@ const (
 	ResultRejectedWrongZone    AccessResult = "rejected_wrong_zone"
 	ResultRejectedRevoked      AccessResult = "rejected_revoked"
 	ResultRejectedInvalidQR    AccessResult = "rejected_invalid_qr"
-	ResultRejectedCapacityFull AccessResult = "rejected_capacity_full"
-	ResultRejectedGatePaused   AccessResult = "rejected_gate_paused"
+	ResultRejectedCapacityFull       AccessResult = "rejected_capacity_full"
+	ResultRejectedGatePaused         AccessResult = "rejected_gate_paused"
+	ResultRejectedReentryNotAllowed  AccessResult = "rejected_reentry_not_allowed"
+	ResultRejectedReentryLimit       AccessResult = "rejected_reentry_limit"
+)
+
+const (
+	ReentryNotAllowedReason = "Esta zona no permite reentrada tras salir."
+	ReentryLimitReason      = "Límite de reentradas alcanzado para esta zona."
+	NotInsideReason         = "El billete no está dentro de la zona."
 )
 
 const GatePausedReason = "Puerta pausada por seguridad desde Sala de Control."
@@ -121,14 +151,45 @@ type Event struct {
 }
 
 type Zone struct {
-	ID           uuid.UUID
-	EventID      uuid.UUID
-	Name         string
-	Code         string
-	Capacity     int
-	ColorHex     string
-	AllowReentry bool
-	CreatedAt    time.Time
+	ID            uuid.UUID
+	EventID       uuid.UUID
+	Name          string
+	Code          string
+	Capacity      int
+	ColorHex      string
+	AllowReentry  bool
+	ReentryPolicy ReentryPolicy
+	MaxReentries  int
+	CreatedAt     time.Time
+}
+
+func (z Zone) Policy() ReentryPolicy {
+	if z.ReentryPolicy.Valid() {
+		return z.ReentryPolicy
+	}
+	if z.AllowReentry {
+		return ReentryUnlimited
+	}
+	return ReentryNone
+}
+
+func (z *Zone) SyncReentry() {
+	if !z.ReentryPolicy.Valid() {
+		if z.AllowReentry {
+			z.ReentryPolicy = ReentryUnlimited
+		} else {
+			z.ReentryPolicy = ReentryNone
+		}
+	}
+	if z.ReentryPolicy != ReentryLimited {
+		if z.ReentryPolicy == ReentryNone {
+			z.MaxReentries = 0
+		}
+	}
+	if z.MaxReentries < 0 {
+		z.MaxReentries = 0
+	}
+	z.AllowReentry = z.ReentryPolicy.AllowsReentry()
 }
 
 type Gate struct {
@@ -149,18 +210,28 @@ func (g Gate) Paused() bool {
 }
 
 type Ticket struct {
-	ID          uuid.UUID
-	EventID     uuid.UUID
-	ZoneID      uuid.UUID
-	HolderName  string
-	HolderEmail string
-	SeatLabel   *string
-	TOTPSecret  []byte
-	Status      TicketStatus
-	CheckedInAt *time.Time
-	LastGateID  *uuid.UUID
-	ExternalRef *string
-	CreatedAt   time.Time
+	ID            uuid.UUID
+	EventID       uuid.UUID
+	ZoneID        uuid.UUID
+	HolderName    string
+	HolderEmail   string
+	SeatLabel     *string
+	TOTPSecret    []byte
+	Status        TicketStatus
+	CheckedInAt   *time.Time
+	ExitedAt      *time.Time
+	ReentriesUsed int
+	LastGateID    *uuid.UUID
+	ExternalRef   *string
+	CreatedAt     time.Time
+}
+
+func (t Ticket) Inside() bool {
+	return t.Status == TicketCheckedIn
+}
+
+func (t Ticket) HasExited() bool {
+	return t.Status == TicketCheckedOut || t.ExitedAt != nil
 }
 
 type AccessLog struct {

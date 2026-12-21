@@ -196,7 +196,7 @@ func (v *Validator) validateInTx(
 		return v.finish(ctx, tx, gate, operatorID, &ticket, action, denyResult, denyReason, now)
 	}
 
-	wasInside := ticket.Status == domain.TicketCheckedIn
+	reentry := ticket.HasExited()
 	if action == domain.ActionEntry {
 		inside, err := countInsideTx(ctx, tx, zone.ID, ticket.ID)
 		if err != nil {
@@ -209,22 +209,38 @@ func (v *Validator) validateInTx(
 		ticket.Status = domain.TicketCheckedIn
 		ticket.CheckedInAt = &nowCopy
 		ticket.LastGateID = &gate.ID
+		if reentry {
+			ticket.ReentriesUsed++
+		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE tickets SET status='checked_in', checked_in_at=$2, last_gate_id=$3 WHERE id=$1
-		`, ticket.ID, now, gate.ID); err != nil {
+			UPDATE tickets
+			SET status='checked_in', checked_in_at=$2, last_gate_id=$3, reentries_used=$4
+			WHERE id=$1
+		`, ticket.ID, now, gate.ID, ticket.ReentriesUsed); err != nil {
 			return domain.ValidationOutcome{}, err
 		}
 	} else {
+		nowCopy := now
+		ticket.Status = domain.TicketCheckedOut
+		ticket.ExitedAt = &nowCopy
 		ticket.LastGateID = &gate.ID
-		if _, err := tx.Exec(ctx, `UPDATE tickets SET last_gate_id=$2 WHERE id=$1`, ticket.ID, gate.ID); err != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE tickets
+			SET status='checked_out', exited_at=$2, last_gate_id=$3
+			WHERE id=$1
+		`, ticket.ID, now, gate.ID); err != nil {
 			return domain.ValidationOutcome{}, err
 		}
 	}
 
 	reason := "Acceso concedido."
 	if action == domain.ActionExit {
-		reason = "Salida registrada. El billete admite reentrada."
-	} else if wasInside {
+		if zone.Policy().AllowsReentry() {
+			reason = "Salida registrada. El billete admite reentrada."
+		} else {
+			reason = "Salida registrada. Esta zona no permite reentrada."
+		}
+	} else if reentry {
 		reason = "Reentrada concedida."
 	}
 	return v.finish(ctx, tx, gate, operatorID, &ticket, action, domain.ResultGranted, reason, now)
@@ -237,34 +253,20 @@ func (v *Validator) resolveAction(
 	zone domain.Zone,
 	requested domain.AccessAction,
 ) (domain.AccessAction, domain.AccessResult, string, error) {
-	inside := false
-	if ticket.Status == domain.TicketCheckedIn {
-		last, err := lastGrantedTx(ctx, tx, ticket.ID)
-		if err != nil {
-			return "", "", "", err
-		}
-		inside = last == nil || last.Action == domain.ActionEntry
-	}
+	_ = ctx
+	_ = tx
+	inside := ticket.Inside()
 
 	if requested == "" {
-		if ticket.Status == domain.TicketCheckedIn {
-			if !zone.AllowReentry {
-				return domain.ActionEntry, domain.ResultRejectedAlreadyUsed, "Entrada ya usada. El billete ya fue utilizado en un acceso anterior.", nil
-			}
-			if inside {
-				return domain.ActionExit, "", "", nil
-			}
-			return domain.ActionEntry, "", "", nil
+		if inside {
+			return domain.ActionExit, "", "", nil
 		}
-		return domain.ActionEntry, "", "", nil
+		requested = domain.ActionEntry
 	}
 
 	if requested == domain.ActionExit {
-		if !zone.AllowReentry {
-			return domain.ActionExit, domain.ResultRejectedAlreadyUsed, "Entrada ya usada. Esta zona no admite salida con reentrada.", nil
-		}
 		if !inside {
-			return domain.ActionExit, domain.ResultRejectedAlreadyUsed, "Entrada ya usada. El billete no está dentro de la zona.", nil
+			return domain.ActionExit, domain.ResultRejectedAlreadyUsed, domain.NotInsideReason, nil
 		}
 		return domain.ActionExit, "", "", nil
 	}
@@ -272,8 +274,15 @@ func (v *Validator) resolveAction(
 	if inside {
 		return domain.ActionEntry, domain.ResultRejectedAlreadyUsed, "Entrada ya usada. El billete ya está dentro de la zona.", nil
 	}
-	if ticket.Status == domain.TicketCheckedIn && !zone.AllowReentry {
-		return domain.ActionEntry, domain.ResultRejectedAlreadyUsed, "Entrada ya usada. El billete ya fue utilizado en un acceso anterior.", nil
+	if ticket.HasExited() {
+		switch zone.Policy() {
+		case domain.ReentryNone:
+			return domain.ActionEntry, domain.ResultRejectedReentryNotAllowed, domain.ReentryNotAllowedReason, nil
+		case domain.ReentryLimited:
+			if ticket.ReentriesUsed >= zone.MaxReentries {
+				return domain.ActionEntry, domain.ResultRejectedReentryLimit, domain.ReentryLimitReason, nil
+			}
+		}
 	}
 	return domain.ActionEntry, "", "", nil
 }
@@ -323,32 +332,8 @@ func countInsideTx(ctx context.Context, tx pgx.Tx, zoneID, excludeTicket uuid.UU
 		WHERE t.zone_id = $1
 		  AND t.id <> $2
 		  AND t.status = 'checked_in'
-		  AND COALESCE((
-			SELECT action FROM access_logs
-			WHERE ticket_id = t.id AND result = 'granted'
-			ORDER BY scanned_at DESC
-			LIMIT 1
-		  ), 'entry') = 'entry'
 	`, zoneID, excludeTicket).Scan(&n)
 	return n, err
-}
-
-func lastGrantedTx(ctx context.Context, tx pgx.Tx, ticketID uuid.UUID) (*domain.AccessLog, error) {
-	var l domain.AccessLog
-	err := tx.QueryRow(ctx, `
-		SELECT id, event_id, ticket_id, gate_id, operator_id, action, result, reason, scanned_at
-		FROM access_logs
-		WHERE ticket_id=$1 AND result='granted'
-		ORDER BY scanned_at DESC
-		LIMIT 1
-	`, ticketID).Scan(&l.ID, &l.EventID, &l.TicketID, &l.GateID, &l.OperatorID, &l.Action, &l.Result, &l.Reason, &l.ScannedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &l, nil
 }
 
 func loadReceiptTx(ctx context.Context, tx pgx.Tx, clientScanID string) (*domain.OfflineScanResult, error) {

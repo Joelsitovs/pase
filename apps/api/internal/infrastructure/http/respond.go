@@ -48,6 +48,10 @@ func writeError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, errorBody{Error: "La cesión ya no está pendiente"})
 	case errors.Is(err, domain.ErrTransferExpired):
 		writeJSON(w, http.StatusConflict, errorBody{Error: "La cesión ha caducado"})
+	case errors.Is(err, domain.ErrMagicLinkInvalid):
+		writeJSON(w, http.StatusUnauthorized, errorBody{Error: "El enlace mágico no es válido"})
+	case errors.Is(err, domain.ErrMagicLinkExpired):
+		writeJSON(w, http.StatusUnauthorized, errorBody{Error: "El enlace mágico ha caducado"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, errorBody{Error: "Error interno"})
 	}
@@ -124,18 +128,24 @@ func toEventDTO(e domain.Event) eventDTO {
 }
 
 type zoneDTO struct {
-	ID           uuid.UUID `json:"id"`
-	EventID      uuid.UUID `json:"eventId"`
-	Name         string    `json:"name"`
-	Code         string    `json:"code"`
-	Capacity     int       `json:"capacity"`
-	ColorHex     string    `json:"colorHex"`
-	AllowReentry bool      `json:"allowReentry"`
-	CreatedAt    time.Time `json:"createdAt"`
+	ID            uuid.UUID            `json:"id"`
+	EventID       uuid.UUID            `json:"eventId"`
+	Name          string               `json:"name"`
+	Code          string               `json:"code"`
+	Capacity      int                  `json:"capacity"`
+	ColorHex      string               `json:"colorHex"`
+	AllowReentry  bool                 `json:"allowReentry"`
+	ReentryPolicy domain.ReentryPolicy `json:"reentryPolicy"`
+	MaxReentries  int                  `json:"maxReentries"`
+	CreatedAt     time.Time            `json:"createdAt"`
 }
 
 func toZoneDTO(z domain.Zone) zoneDTO {
-	return zoneDTO{ID: z.ID, EventID: z.EventID, Name: z.Name, Code: z.Code, Capacity: z.Capacity, ColorHex: z.ColorHex, AllowReentry: z.AllowReentry, CreatedAt: z.CreatedAt}
+	z.SyncReentry()
+	return zoneDTO{
+		ID: z.ID, EventID: z.EventID, Name: z.Name, Code: z.Code, Capacity: z.Capacity, ColorHex: z.ColorHex,
+		AllowReentry: z.AllowReentry, ReentryPolicy: z.Policy(), MaxReentries: z.MaxReentries, CreatedAt: z.CreatedAt,
+	}
 }
 
 type gateDTO struct {
@@ -186,24 +196,26 @@ func toSecurityAlertDTO(a domain.SecurityAlertRecord) securityAlertDTO {
 }
 
 type ticketDTO struct {
-	ID          uuid.UUID           `json:"id"`
-	EventID     uuid.UUID           `json:"eventId"`
-	ZoneID      uuid.UUID           `json:"zoneId"`
-	HolderName  string              `json:"holderName"`
-	HolderEmail string              `json:"holderEmail"`
-	SeatLabel   *string             `json:"seatLabel"`
-	Status      domain.TicketStatus `json:"status"`
-	CheckedInAt *time.Time          `json:"checkedInAt"`
-	LastGateID  *uuid.UUID          `json:"lastGateId"`
-	ExternalRef *string             `json:"externalRef"`
-	CreatedAt   time.Time           `json:"createdAt"`
+	ID            uuid.UUID           `json:"id"`
+	EventID       uuid.UUID           `json:"eventId"`
+	ZoneID        uuid.UUID           `json:"zoneId"`
+	HolderName    string              `json:"holderName"`
+	HolderEmail   string              `json:"holderEmail"`
+	SeatLabel     *string             `json:"seatLabel"`
+	Status        domain.TicketStatus `json:"status"`
+	CheckedInAt   *time.Time          `json:"checkedInAt"`
+	ExitedAt      *time.Time          `json:"exitedAt"`
+	ReentriesUsed int                 `json:"reentriesUsed"`
+	LastGateID    *uuid.UUID          `json:"lastGateId"`
+	ExternalRef   *string             `json:"externalRef"`
+	CreatedAt     time.Time           `json:"createdAt"`
 }
 
 func toTicketDTO(t domain.Ticket) ticketDTO {
 	return ticketDTO{
 		ID: t.ID, EventID: t.EventID, ZoneID: t.ZoneID, HolderName: t.HolderName, HolderEmail: t.HolderEmail,
-		SeatLabel: t.SeatLabel, Status: t.Status, CheckedInAt: t.CheckedInAt, LastGateID: t.LastGateID,
-		ExternalRef: t.ExternalRef, CreatedAt: t.CreatedAt,
+		SeatLabel: t.SeatLabel, Status: t.Status, CheckedInAt: t.CheckedInAt, ExitedAt: t.ExitedAt,
+		ReentriesUsed: t.ReentriesUsed, LastGateID: t.LastGateID, ExternalRef: t.ExternalRef, CreatedAt: t.CreatedAt,
 	}
 }
 
