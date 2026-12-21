@@ -17,6 +17,7 @@ import (
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/crypto"
 	httpinfra "github.com/Joelsitovs/pase/apps/api/internal/infrastructure/http"
 	"github.com/Joelsitovs/pase/apps/api/internal/infrastructure/postgres"
+	"github.com/Joelsitovs/pase/apps/api/internal/observability"
 	"github.com/Joelsitovs/pase/apps/api/internal/realtime"
 	"github.com/Joelsitovs/pase/apps/api/internal/seed"
 	"github.com/google/uuid"
@@ -229,12 +230,13 @@ func TestDemoEndpointsDisabledWithoutDemoMode(t *testing.T) {
 	hub := realtime.NewHub()
 	live := application.NewLiveService(store, hub, clock)
 	security := application.NewSecurityService(store, hub, clock)
-	demo := application.NewDemoService(false, store, validator, live, qr, seed.Resetter{Store: store}, clock).WithSecurity(security)
+	metrics := observability.New()
+	demo := application.NewDemoService(false, store, validator, live, qr, seed.Resetter{Store: store}, clock).WithSecurity(security).WithObservability(metrics)
 	webhooks := application.NewWebhookService(store, clock, "", false)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
 	passes := application.NewPassService(catalog, clock, "pase-test-magic-secret")
-	srv := httpinfra.NewServer(httpinfra.Config{MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes)
+	srv := httpinfra.NewServer(httpinfra.Config{MagicLinkSecret: "pase-test-magic-secret"}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security).WithPasses(passes).WithObservability(metrics)
 	if err := seed.Apply(ctx, store); err != nil {
 		t.Fatal(err)
 	}

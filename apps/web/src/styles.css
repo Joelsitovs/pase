@@ -652,6 +652,42 @@ tbody tr:hover { background: var(--bg-subtle); }
   100% { box-shadow: 0 0 0 0 rgb(22 163 74 / 0); }
 }
 
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  margin: 0 0 0.85rem;
+}
+.telemetry-cell {
+  padding: 0.7rem 1rem;
+  border-right: 1px solid var(--border-subtle);
+  background: transparent;
+}
+.telemetry-cell:last-child { border-right: 0; }
+.telemetry-cell small {
+  display: block;
+  margin-bottom: 0.2rem;
+  color: var(--ink-muted);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 500;
+}
+.telemetry-cell strong,
+.telemetry-inline {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+.telemetry-cell strong { font-size: 1.05rem; letter-spacing: -0.03em; }
+.telemetry-inline {
+  margin: 0.45rem 0 0;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1096,7 +1132,7 @@ brn-switch-thumb, [brnSwitchThumb] {
 }
 
 @media (max-width: 960px) {
-  .login-shell, .split, .form-grid, .chart-grid, .kpi-strip, .demo-live-grid { grid-template-columns: 1fr; }
+  .login-shell, .split, .form-grid, .chart-grid, .kpi-strip, .telemetry-strip, .demo-live-grid { grid-template-columns: 1fr; }
   .login-aside { min-height: 420px; }
   .login-panel { padding: 1.25rem; }
   .wallet-meta { grid-template-columns: 1fr 1fr; }
@@ -1134,7 +1170,7 @@ brn-switch-thumb, [brnSwitchThumb] {
   .chart-grid .card { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   .demo-pane + .demo-pane { border-left: 0; border-top: 1px solid var(--border-subtle); }
   .event-card { grid-template-columns: 1fr; }
-  .kpi-card { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+  .kpi-card, .telemetry-cell { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
   .alert-row { flex-wrap: wrap; }
 }
 
