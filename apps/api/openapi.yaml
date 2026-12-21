@@ -22,6 +22,7 @@ tags:
   - name: Integraciones
   - name: Auditoría
   - name: Cesiones
+  - name: Seguridad
 paths:
   /livez:
     get:
@@ -269,6 +270,46 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ValidationResult"
+  /api/v1/gates/{gateId}/pause:
+    post:
+      tags: [Seguridad]
+      summary: Pausar una puerta por seguridad
+      description: Solo organización. Mientras la puerta está pausada, cada lectura se rechaza con `rejected_gate_paused`.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/GateId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, example: "Puerta pausada por seguridad desde Sala de Control." }
+      responses:
+        "200":
+          description: Puerta pausada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Gate"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/gates/{gateId}/resume:
+    post:
+      tags: [Seguridad]
+      summary: Reanudar una puerta pausada
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/GateId"
+      responses:
+        "200":
+          description: Puerta reanudada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Gate"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/gates/{gateId}/sync-offline:
     post:
       tags: [Validación]
@@ -332,6 +373,7 @@ paths:
     post:
       tags: [Billetes]
       summary: Revocar billete
+      description: Anula el billete, emite `ticket_revoked` por SSE y resuelve las alertas abiertas de ese billete.
       security: [{ cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/TicketId"
@@ -507,6 +549,44 @@ paths:
                 type: string
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/events/{eventId}/alerts:
+    get:
+      tags: [Seguridad]
+      summary: Alertas abiertas y recientes de Sala de Control
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Alertas de fraude y ráfagas de rechazo
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SecurityAlert"
+  /api/v1/events/{eventId}/alerts/{alertId}/resolve:
+    post:
+      tags: [Seguridad]
+      summary: Marcar una alerta como resuelta
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/AlertId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                actionTaken: { type: string, example: "Puerta pausada y billete revocado." }
+      responses:
+        "200":
+          description: Alerta resuelta
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecurityAlert"
   /api/v1/events/{eventId}/metrics:
     get:
       tags: [Directo]
@@ -520,13 +600,14 @@ paths:
   /api/v1/events/{eventId}/stream:
     get:
       tags: [Directo]
-      summary: Flujo SSE de sala de control
+      summary: Flujo SSE de sala de control, escáner y pase
+      description: Emite access_validated, capacity_updated, security_alert, alert_created, alert_updated, alert_resolved, gate_status_changed, ticket_revoked y heartbeat.
       security: [{ cookieAuth: [] }]
       parameters:
         - $ref: "#/components/parameters/EventId"
       responses:
         "200":
-          description: text/event-stream con access_validated, capacity_updated, security_alert y heartbeat
+          description: text/event-stream con alertas, pausa de puerta y revocación en directo
   /api/v1/events/{eventId}/simulate-rush:
     post:
       tags: [Demo]
@@ -550,7 +631,7 @@ paths:
   /api/v1/demo/reset:
     post:
       tags: [Demo]
-      summary: Reiniciar la semilla de demostración
+      summary: Reiniciar la semilla, borrar alertas y reanudar todas las puertas
       security: [{ cookieAuth: [] }]
       responses:
         "200":
@@ -660,6 +741,11 @@ components:
       name: ticketId
       required: true
       schema: { type: string, format: uuid }
+    AlertId:
+      in: path
+      name: alertId
+      required: true
+      schema: { type: string, format: uuid }
     TransferId:
       in: path
       name: transferId
@@ -684,6 +770,7 @@ components:
           - rejected_revoked
           - rejected_invalid_qr
           - rejected_capacity_full
+          - rejected_gate_paused
     GateFilter:
       in: query
       name: gate_id
@@ -747,8 +834,39 @@ components:
             - rejected_revoked
             - rejected_invalid_qr
             - rejected_capacity_full
+            - rejected_gate_paused
         action: { type: string }
         reason: { type: string }
+    Gate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string, format: uuid }
+        zoneId: { type: string, format: uuid }
+        name: { type: string }
+        code: { type: string }
+        status: { type: string, enum: [active, paused] }
+        isPaused: { type: boolean }
+        pausedReason: { type: string, nullable: true }
+        pausedAt: { type: string, format: date-time, nullable: true }
+    SecurityAlert:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        eventId: { type: string, format: uuid }
+        ticketId: { type: string, format: uuid, nullable: true }
+        gateId: { type: string, format: uuid, nullable: true }
+        alertType: { type: string, enum: [repeated_expired_qr, repeated_duplicate_attempt, gate_rejection_burst] }
+        severity: { type: string, enum: [medium, high] }
+        title: { type: string }
+        description: { type: string }
+        occurrences: { type: integer }
+        status: { type: string, enum: [open, resolved] }
+        actionTaken: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        resolvedByUserId: { type: string, format: uuid, nullable: true }
     WebhookBatch:
       type: object
       required: [eventId, tickets]

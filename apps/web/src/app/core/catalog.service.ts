@@ -6,6 +6,7 @@ import {
   AuditRow,
   EventItem,
   EventTransfer,
+  FraudAlert,
   Gate,
   GateSnapshot,
   OfflineScanInput,
@@ -22,6 +23,7 @@ import {
   WebhookDelivery,
   WebhookSyncResult,
   Zone,
+  normalizeFraudAlert,
 } from './models';
 
 @Injectable({ providedIn: 'root' })
@@ -204,5 +206,25 @@ export class CatalogService {
 
   listEventTransfers(eventId: string): Promise<EventTransfer[]> {
     return this.api.get<EventTransfer[]>(`/api/v1/events/${eventId}/transfers`);
+  }
+
+  async listAlerts(eventId: string): Promise<FraudAlert[]> {
+    const raw = await this.api.get<Array<Record<string, unknown>>>(`/api/v1/events/${eventId}/alerts`);
+    return raw.map((item) => normalizeFraudAlert(item));
+  }
+
+  async resolveAlert(eventId: string, alertId: string, actionTaken?: string): Promise<FraudAlert> {
+    const raw = await this.api.post<Record<string, unknown>>(`/api/v1/events/${eventId}/alerts/${alertId}/resolve`, {
+      ...(actionTaken ? { actionTaken } : {}),
+    });
+    return normalizeFraudAlert(raw);
+  }
+
+  pauseGate(gateId: string, reason?: string): Promise<Gate> {
+    return this.api.post<Gate>(`/api/v1/gates/${gateId}/pause`, reason ? { reason } : {});
+  }
+
+  resumeGate(gateId: string): Promise<Gate> {
+    return this.api.post<Gate>(`/api/v1/gates/${gateId}/resume`, {});
   }
 }

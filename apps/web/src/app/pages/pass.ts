@@ -11,6 +11,7 @@ import { CatalogService } from '../core/catalog.service';
 import { TICKET_STATUS_LABEL, TRANSFER_STATUS_LABEL, TicketPass, TicketTransfer } from '../core/models';
 import { ringDashoffset, rotationState, serverOffsetMs } from '../core/qr-rotation';
 import { absoluteTransferUrl, clearTransferLink, readTransferLink, storeTransferLink } from '../core/transfer-link';
+import { connectLiveStream, LiveStreamHandle } from '../core/live-stream';
 
 const RING = 2 * Math.PI * 54;
 const DEMO_RECIPIENT_NAME = 'Elena Navarro';
@@ -67,6 +68,12 @@ const DEMO_RECIPIENT_EMAIL = 'elena.navarro@correo.example.test';
           </div>
         </dl>
 
+        @if (ticket.status === 'revoked') {
+          <div class="revoked-notice" role="status">
+            <strong>Entrada revocada — acceso bloqueado</strong>
+            <p>Este pase ya no abre ninguna puerta. Contacta con organización si necesitas ayuda.</p>
+          </div>
+        } @else {
         <div class="wallet-qr">
           <div class="countdown-ring" aria-hidden="true">
             <svg viewBox="0 0 120 120">
@@ -97,6 +104,7 @@ const DEMO_RECIPIENT_EMAIL = 'elena.navarro@correo.example.test';
           </button>
         </div>
         <code class="token-preview">{{ displayPayload() }}</code>
+        }
       </article>
 
       <section class="pass-transfer">
@@ -201,6 +209,8 @@ export class PassPage implements OnInit, OnDestroy {
   private offsetMs = 0;
   private tickTimer: number | null = null;
   private refreshTimer: number | null = null;
+  private statusTimer: number | null = null;
+  private stream: LiveStreamHandle | null = null;
   private alive = true;
   private refreshing = false;
 
@@ -224,10 +234,12 @@ export class PassPage implements OnInit, OnDestroy {
       return;
     }
     this.tickTimer = window.setInterval(() => this.tick(), 200);
+    this.statusTimer = window.setInterval(() => void this.refreshTicketStatus(), 4000);
   }
 
   ngOnDestroy(): void {
     this.alive = false;
+    this.stream?.close();
     this.stopTimers();
   }
 
@@ -238,6 +250,7 @@ export class PassPage implements OnInit, OnDestroy {
     this.frozenPayload.set(null);
     await this.refreshToken();
     await this.reloadHistory();
+    this.watchTicket();
   }
 
   prefillDemo(): void {
@@ -354,8 +367,54 @@ export class PassPage implements OnInit, OnDestroy {
       }
       await this.refreshToken();
       await this.reloadHistory();
+      this.watchTicket();
     } catch (err) {
       toast.error(apiErrorMessage(err));
+    }
+  }
+
+  private watchTicket(): void {
+    const ticket = this.selected();
+    this.stream?.close();
+    this.stream = null;
+    if (!ticket) {
+      return;
+    }
+    this.stream = connectLiveStream(
+      ticket.eventId,
+      (event) => {
+        if (event.type === 'ticket_revoked') {
+          const ticketId = String(event.payload['ticketId'] ?? event.payload['ticket_id'] ?? '');
+          if (!ticketId || ticketId === this.selected()?.id) {
+            void this.refreshTicketStatus();
+          }
+        }
+      },
+      () => undefined,
+    );
+  }
+
+  private async refreshTicketStatus(): Promise<void> {
+    const current = this.selected();
+    if (!this.alive || !current) {
+      return;
+    }
+    try {
+      const ticket = await this.catalog.getTicket(current.id);
+      if (ticket.status !== current.status || ticket.holderEmail !== current.holderEmail) {
+        const next = { ...current, ...ticket };
+        this.selected.set(next);
+        this.passes.set(this.passes().map((item) => (item.id === next.id ? next : item)));
+        if (ticket.status === 'revoked') {
+          this.payload.set('');
+          this.qrSvg.set(null);
+          this.frozenPayload.set(null);
+        } else {
+          await this.refreshToken();
+        }
+      }
+    } catch {
+      // El pase sigue visible aunque falle un refresco puntual.
     }
   }
 
@@ -460,6 +519,9 @@ export class PassPage implements OnInit, OnDestroy {
     }
     if (this.refreshTimer !== null) {
       window.clearTimeout(this.refreshTimer);
+    }
+    if (this.statusTimer !== null) {
+      window.clearInterval(this.statusTimer);
     }
   }
 }

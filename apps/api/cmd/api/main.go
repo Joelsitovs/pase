@@ -59,11 +59,12 @@ func main() {
 	validator := postgres.NewValidator(store, qr)
 	hub := realtime.NewHub()
 	live := application.NewLiveService(store, hub, clock)
-	demo := application.NewDemoService(demoMode, store, validator, live, qr, seed.Resetter{Store: store}, clock)
+	security := application.NewSecurityService(store, hub, clock)
+	demo := application.NewDemoService(demoMode, store, validator, live, qr, seed.Resetter{Store: store}, clock).WithSecurity(security)
 	webhooks := application.NewWebhookService(store, clock, webhookSecret, demoMode)
 	audit := application.NewAuditService(store)
 	transfers := application.NewTransferService(store, store, clock)
-	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers)
+	srv := httpinfra.NewServer(httpinfra.Config{CookieSecure: cookieSecure, WebOrigin: webOrigin, DemoMode: demoMode, WebhookSigningSecret: webhookSecret}, pool, auth, catalog, validator).WithLive(live, demo).WithIntegrations(webhooks, audit).WithTransfers(transfers).WithSecurity(security)
 
 	httpServer := &http.Server{Addr: addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

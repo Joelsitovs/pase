@@ -2,7 +2,7 @@
 
 Pase es una plataforma de ticketing y control de accesos en directo. Cada billete lleva un **QR rotativo anti-clonado**: el código cambia cada 15 segundos y una lectura simultánea del mismo billete nunca concede dos entradas.
 
-Esta entrega cierra el **MVP (fase 4)**: integración de ticketeras externas con HMAC-SHA256, auditoría CSV, documentación OpenAPI con Scalar, pruebas E2E y preparación de despliegue. Encima de la fase 3 (sala SSE), la fase 2 (pase móvil y escáner offline) y la fase 1 (API Go y motor TOTP). El **Sprint 1** añade la cesión segura de entradas: al aceptar se rota el secreto TOTP y el QR anterior deja de abrir cualquier puerta.
+Esta entrega cierra el **MVP (fase 4)**: integración de ticketeras externas con HMAC-SHA256, auditoría CSV, documentación OpenAPI con Scalar, pruebas E2E y preparación de despliegue. Encima de la fase 3 (sala SSE), la fase 2 (pase móvil y escáner offline) y la fase 1 (API Go y motor TOTP). El **Sprint 1** añade la cesión segura de entradas: al aceptar se rota el secreto TOTP y el QR anterior deja de abrir cualquier puerta. El **Sprint 2** detecta patrones de fraude en puerta, publica alertas por SSE y permite pausar un torno o revocar un billete con efecto inmediato en el pase y el escáner.
 
 Todos los eventos, recintos y personas de la semilla son ficticios.
 
@@ -126,7 +126,7 @@ La sala de control arranca en modo claro monocromo, permite cambiar a un modo os
 
 - `/pass` y `/pass/:ticketId`: pase tipo cartera con QR SVG rotativo
 - `/scanner` y `/scanner/:gateId`: escáner PWA con cola IndexedDB
-- `/control` y `/events/:id/live`: sala de control en directo
+- `/control` y `/events/:id/live`: sala de control en directo, con alertas de fraude, pausa de puertas y revocación en un clic
 - `/demo-live`: Modo Evento en Directo a pantalla partida
 - `/audit` y `/events/:id/audit`: **Auditoría e Integraciones**, con **Exportar CSV**, **Cesiones de titularidad** y **Probar sincronización firmada (demo)**
 - `/transfer/:token`: aceptación pública de una cesión; al confirmar se rota el secreto y se muestra la huella anterior → nueva
@@ -145,7 +145,7 @@ npm run build
 npx playwright test
 ```
 
-Las pruebas de Go cubren el motor de 15 segundos, 20 goroutines sobre el mismo billete, SSE, métricas, la avalancha de 50 accesos, la firma HMAC, el rechazo de firmas inválidas, la idempotencia del webhook, la exportación CSV, la rotación atómica del secreto al aceptar una cesión, el rechazo del QR anterior y la carrera de doble aceptación.
+Las pruebas de Go cubren el motor de 15 segundos, 20 goroutines sobre el mismo billete, SSE, métricas, la avalancha de 50 accesos, la firma HMAC, el rechazo de firmas inválidas, la idempotencia del webhook, la exportación CSV, la rotación atómica del secreto al aceptar una cesión, el rechazo del QR anterior, la carrera de doble aceptación, las alertas `repeated_expired_qr`, `repeated_duplicate_attempt` y `gate_rejection_burst`, la pausa inmediata de puerta y la revocación con evento SSE.
 
 ## Despliegue previsto
 
