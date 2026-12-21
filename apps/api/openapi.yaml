@@ -1,0 +1,643 @@
+openapi: 3.1.0
+info:
+  title: Pase API
+  version: 1.0.0
+  summary: Ticketing y control de accesos en directo con QR rotativo anti-clonado.
+  description: |
+    API v1 de Pase. La sesión viaja en la cookie `__session` (HttpOnly, SameSite=Lax).
+    Los datos de demostración son ficticios.
+servers:
+  - url: http://localhost:8080
+    description: Entorno local
+tags:
+  - name: Salud
+  - name: Auth
+  - name: Eventos
+  - name: Zonas
+  - name: Puertas
+  - name: Billetes
+  - name: Validación
+  - name: Directo
+  - name: Demo
+  - name: Integraciones
+  - name: Auditoría
+paths:
+  /livez:
+    get:
+      tags: [Salud]
+      summary: Comprobación de vida
+      operationId: livez
+      responses:
+        "200":
+          description: El proceso responde
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /readyz:
+    get:
+      tags: [Salud]
+      summary: Comprobación de disponibilidad
+      operationId: readyz
+      responses:
+        "200":
+          description: PostgreSQL responde
+        "503":
+          description: Base de datos no disponible
+  /openapi.yaml:
+    get:
+      tags: [Salud]
+      summary: Especificación OpenAPI 3.1
+      responses:
+        "200":
+          description: Documento YAML
+  /docs:
+    get:
+      tags: [Salud]
+      summary: Referencia interactiva Scalar
+      responses:
+        "200":
+          description: HTML de Scalar
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Sesión creada; cookie `__session`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión
+      responses:
+        "200":
+          description: Cookie eliminada
+  /api/v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Usuario autenticado
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Perfil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/events:
+    get:
+      tags: [Eventos]
+      summary: Listar eventos visibles
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Lista de eventos
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Event"
+    post:
+      tags: [Eventos]
+      summary: Crear evento
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventInput"
+      responses:
+        "201":
+          description: Evento creado
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/events/{eventId}:
+    parameters:
+      - $ref: "#/components/parameters/EventId"
+    get:
+      tags: [Eventos]
+      summary: Obtener evento
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Evento
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+    patch:
+      tags: [Eventos]
+      summary: Actualizar evento
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Evento actualizado
+    delete:
+      tags: [Eventos]
+      summary: Eliminar evento
+      security: [{ cookieAuth: [] }]
+      responses:
+        "204":
+          description: Eliminado
+  /api/v1/events/{eventId}/zones:
+    parameters:
+      - $ref: "#/components/parameters/EventId"
+    get:
+      tags: [Zonas]
+      summary: Listar zonas
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Zonas del evento
+    post:
+      tags: [Zonas]
+      summary: Crear zona
+      security: [{ cookieAuth: [] }]
+      responses:
+        "201":
+          description: Zona creada
+  /api/v1/zones/{zoneId}:
+    parameters:
+      - $ref: "#/components/parameters/ZoneId"
+    patch:
+      tags: [Zonas]
+      summary: Actualizar zona
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Zona actualizada
+    delete:
+      tags: [Zonas]
+      summary: Eliminar zona
+      security: [{ cookieAuth: [] }]
+      responses:
+        "204":
+          description: Eliminada
+  /api/v1/events/{eventId}/gates:
+    parameters:
+      - $ref: "#/components/parameters/EventId"
+    get:
+      tags: [Puertas]
+      summary: Listar puertas del evento
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Puertas
+    post:
+      tags: [Puertas]
+      summary: Crear puerta
+      security: [{ cookieAuth: [] }]
+      responses:
+        "201":
+          description: Puerta creada
+  /api/v1/gates:
+    get:
+      tags: [Puertas]
+      summary: Puertas visibles con aforo
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Instantáneas de puerta
+  /api/v1/gates/{gateId}:
+    parameters:
+      - $ref: "#/components/parameters/GateId"
+    get:
+      tags: [Puertas]
+      summary: Obtener puerta
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Instantánea de puerta
+    patch:
+      tags: [Puertas]
+      summary: Actualizar puerta
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Puerta actualizada
+    delete:
+      tags: [Puertas]
+      summary: Eliminar puerta
+      security: [{ cookieAuth: [] }]
+      responses:
+        "204":
+          description: Eliminada
+  /api/v1/gates/{gateId}/validate:
+    post:
+      tags: [Validación]
+      summary: Validar un QR de forma atómica
+      description: Abre una transacción, bloquea el billete con `SELECT … FOR UPDATE` y registra la lectura.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/GateId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payload]
+              properties:
+                payload: { type: string, example: "PASE1.00000000-0000-0000-0000-000000000000.1.abcdef12" }
+                action: { type: string, enum: [entry, exit] }
+      responses:
+        "200":
+          description: Resultado de la lectura
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationResult"
+  /api/v1/gates/{gateId}/sync-offline:
+    post:
+      tags: [Validación]
+      summary: Reconciliar lecturas sin conexión
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/GateId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                required: [client_scan_id, qr_payload, action, scanned_at]
+                properties:
+                  client_scan_id: { type: string }
+                  qr_payload: { type: string }
+                  action: { type: string, enum: [entry, exit] }
+                  scanned_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Resultado por lectura (`reconciled` o `duplicate`)
+  /api/v1/tickets/mine:
+    get:
+      tags: [Billetes]
+      summary: Pases del asistente autenticado
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Pases con evento y zona
+  /api/v1/events/{eventId}/tickets:
+    parameters:
+      - $ref: "#/components/parameters/EventId"
+    get:
+      tags: [Billetes]
+      summary: Listar billetes del evento
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Billetes
+    post:
+      tags: [Billetes]
+      summary: Emitir billete
+      security: [{ cookieAuth: [] }]
+      responses:
+        "201":
+          description: Billete emitido
+  /api/v1/tickets/{ticketId}:
+    get:
+      tags: [Billetes]
+      summary: Obtener billete
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+      responses:
+        "200":
+          description: Billete
+  /api/v1/tickets/{ticketId}/revoke:
+    post:
+      tags: [Billetes]
+      summary: Revocar billete
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+      responses:
+        "200":
+          description: Billete revocado
+  /api/v1/tickets/{ticketId}/qr-token:
+    get:
+      tags: [Billetes]
+      summary: Token QR rotativo de 15 segundos
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+      responses:
+        "200":
+          description: Payload TOTP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRToken"
+  /api/v1/events/{eventId}/access-logs:
+    get:
+      tags: [Auditoría]
+      summary: Últimas lecturas del evento
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Hasta 100 lecturas
+  /api/v1/events/{eventId}/audit:
+    get:
+      tags: [Auditoría]
+      summary: Auditoría enriquecida de accesos
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/ResultFilter"
+        - $ref: "#/components/parameters/GateFilter"
+      responses:
+        "200":
+          description: Filas con titular, zona, puerta y operario
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/events/{eventId}/audit/export.csv:
+    get:
+      tags: [Auditoría]
+      summary: Exportar auditoría en CSV UTF-8 con BOM
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/ResultFilter"
+        - $ref: "#/components/parameters/GateFilter"
+      responses:
+        "200":
+          description: CSV con marcas ISO en Europe/Madrid
+          content:
+            text/csv:
+              schema:
+                type: string
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/events/{eventId}/metrics:
+    get:
+      tags: [Directo]
+      summary: Métricas de aforo, ritmo y rechazos
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Métricas en vivo
+  /api/v1/events/{eventId}/stream:
+    get:
+      tags: [Directo]
+      summary: Flujo SSE de sala de control
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: text/event-stream con access_validated, capacity_updated, security_alert y heartbeat
+  /api/v1/events/{eventId}/simulate-rush:
+    post:
+      tags: [Demo]
+      summary: Simular avalancha de 50 accesos
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Resumen de la avalancha
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/demo/status:
+    get:
+      tags: [Demo]
+      summary: Estado de DEMO_MODE
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Indicador de demostración
+  /api/v1/demo/reset:
+    post:
+      tags: [Demo]
+      summary: Reiniciar la semilla de demostración
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Semilla restaurada
+  /api/v1/demo/tickets/{ticketId}/expired-token:
+    get:
+      tags: [Demo]
+      summary: Payload QR ya caducado
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/TicketId"
+      responses:
+        "200":
+          description: Código caducado para la demo anti-clonado
+  /api/v1/search:
+    get:
+      tags: [Eventos]
+      summary: Catálogo para la paleta de comandos
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Eventos, zonas y puertas
+  /api/v1/integrations/webhooks/tickets:
+    post:
+      tags: [Integraciones]
+      summary: Recibir un lote firmado de una ticketera externa
+      description: |
+        Verifica `X-Pase-Signature: sha256=<hex>` con HMAC-SHA256 sobre el cuerpo crudo
+        y `WEBHOOK_SIGNING_SECRET`. `X-Idempotency-Key` evita duplicar billetes: un reenvío
+        de la misma clave responde 200 con el resultado anterior.
+      parameters:
+        - in: header
+          name: X-Pase-Signature
+          required: true
+          schema: { type: string, example: "sha256=0123abcd" }
+        - in: header
+          name: X-Idempotency-Key
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WebhookBatch"
+      responses:
+        "200":
+          description: Lote sincronizado o reenviado
+        "401":
+          description: Firma no válida
+  /api/v1/events/{eventId}/webhooks:
+    get:
+      tags: [Integraciones]
+      summary: Entregas recientes de webhooks
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Lista de entregas
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/events/{eventId}/webhooks/simulate:
+    post:
+      tags: [Integraciones]
+      summary: Firmar y despachar un lote de demostración
+      description: Solo con `DEMO_MODE=true` y rol organización. Firma el lote con el secreto configurado y lo ingiere.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                idempotencyKey: { type: string }
+      responses:
+        "200":
+          description: Resultado de la sincronización firmada
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: __session
+  parameters:
+    EventId:
+      in: path
+      name: eventId
+      required: true
+      schema: { type: string, format: uuid }
+    ZoneId:
+      in: path
+      name: zoneId
+      required: true
+      schema: { type: string, format: uuid }
+    GateId:
+      in: path
+      name: gateId
+      required: true
+      schema: { type: string, format: uuid }
+    TicketId:
+      in: path
+      name: ticketId
+      required: true
+      schema: { type: string, format: uuid }
+    ResultFilter:
+      in: query
+      name: result
+      schema:
+        type: string
+        enum:
+          - granted
+          - rejected_expired_qr
+          - rejected_already_used
+          - rejected_wrong_zone
+          - rejected_revoked
+          - rejected_invalid_qr
+          - rejected_capacity_full
+    GateFilter:
+      in: query
+      name: gate_id
+      schema: { type: string, format: uuid }
+  responses:
+    Unauthorized:
+      description: No autorizado
+    Forbidden:
+      description: Sin permiso
+  schemas:
+    Health:
+      type: object
+      properties:
+        status: { type: string }
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        fullName: { type: string }
+        role: { type: string, enum: [organizador, operario_puerta, asistente] }
+    Event:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        venueName: { type: string }
+        city: { type: string }
+        status: { type: string, enum: [draft, live, finished] }
+        totalCapacity: { type: integer }
+    EventInput:
+      type: object
+      properties:
+        slug: { type: string }
+        name: { type: string }
+        venueName: { type: string }
+        city: { type: string }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        status: { type: string }
+        totalCapacity: { type: integer }
+    QRToken:
+      type: object
+      properties:
+        payload: { type: string }
+        step: { type: integer }
+        valid_until: { type: string, format: date-time }
+        step_seconds: { type: integer, example: 15 }
+        server_time: { type: string, format: date-time }
+    ValidationResult:
+      type: object
+      properties:
+        result:
+          type: string
+          enum:
+            - granted
+            - rejected_expired_qr
+            - rejected_already_used
+            - rejected_wrong_zone
+            - rejected_revoked
+            - rejected_invalid_qr
+            - rejected_capacity_full
+        action: { type: string }
+        reason: { type: string }
+    WebhookBatch:
+      type: object
+      required: [eventId, tickets]
+      properties:
+        eventId: { type: string, format: uuid }
+        providerName: { type: string }
+        tickets:
+          type: array
+          items:
+            type: object
+            required: [externalRef, holderName, holderEmail, zoneCode]
+            properties:
+              externalRef: { type: string }
+              holderName: { type: string }
+              holderEmail: { type: string }
+              zoneCode: { type: string }
+              seatLabel: { type: string }

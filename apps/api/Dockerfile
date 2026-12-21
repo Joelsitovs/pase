@@ -12,7 +12,9 @@ WORKDIR /app
 COPY --from=build /out/api /usr/local/bin/api
 COPY --from=build /out/seed /usr/local/bin/seed
 COPY migrations /app/migrations
+COPY openapi.yaml /app/openapi.yaml
 ENV MIGRATIONS_DIR=/app/migrations
+ENV OPENAPI_PATH=/app/openapi.yaml
 ENV HTTP_ADDR=:8080
 EXPOSE 8080
 CMD ["api"]

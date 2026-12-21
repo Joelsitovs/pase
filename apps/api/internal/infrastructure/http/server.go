@@ -17,9 +17,10 @@ import (
 const SessionCookie = "__session"
 
 type Config struct {
-	CookieSecure bool
-	WebOrigin    string
-	DemoMode     bool
+	CookieSecure         bool
+	WebOrigin            string
+	DemoMode             bool
+	WebhookSigningSecret string
 }
 
 type Server struct {
@@ -30,6 +31,8 @@ type Server struct {
 	validate application.AccessValidator
 	live     *application.LiveService
 	demo     *application.DemoService
+	webhooks *application.WebhookService
+	audit    *application.AuditService
 }
 
 func NewServer(cfg Config, pool *pgxpool.Pool, auth *application.AuthService, catalog *application.CatalogService, validate application.AccessValidator) *Server {
@@ -42,6 +45,12 @@ func (s *Server) WithLive(live *application.LiveService, demo *application.DemoS
 	return s
 }
 
+func (s *Server) WithIntegrations(webhooks *application.WebhookService, audit *application.AuditService) *Server {
+	s.webhooks = webhooks
+	s.audit = audit
+	return s
+}
+
 func (s *Server) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -51,11 +60,14 @@ func (s *Server) Handler() http.Handler {
 
 	r.Get("/livez", s.livez)
 	r.Get("/readyz", s.readyz)
+	r.Get("/openapi.yaml", s.openAPISpec)
+	r.Get("/docs", s.scalarDocs)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/login", s.login)
 		r.Post("/auth/logout", s.logout)
 		r.Get("/auth/me", s.me)
+		r.Post("/integrations/webhooks/tickets", s.ingestWebhook)
 
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireAuth)
@@ -88,6 +100,10 @@ func (s *Server) Handler() http.Handler {
 			r.Get("/tickets/{ticketID}/qr-token", s.qrToken)
 
 			r.Get("/events/{eventID}/access-logs", s.listAccessLogs)
+			r.Get("/events/{eventID}/audit", s.listAudit)
+			r.Get("/events/{eventID}/audit/export.csv", s.exportAuditCSV)
+			r.Get("/events/{eventID}/webhooks", s.listWebhooks)
+			r.Post("/events/{eventID}/webhooks/simulate", s.simulateWebhook)
 			r.Get("/events/{eventID}/metrics", s.eventMetrics)
 			r.Get("/events/{eventID}/stream", s.eventStream)
 			r.Post("/events/{eventID}/simulate-rush", s.simulateRush)
@@ -106,7 +122,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		if origin != "" && (s.cfg.WebOrigin == "" || origin == s.cfg.WebOrigin || strings.HasPrefix(origin, "http://localhost") || strings.HasPrefix(origin, "http://127.0.0.1")) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Pase-Signature, X-Idempotency-Key")
 			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS")
 		}
 		if r.Method == http.MethodOptions {

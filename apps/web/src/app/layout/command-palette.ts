@@ -142,6 +142,13 @@ export class CommandPalette {
     }
     if (role === 'organizador') {
       actions.unshift({
+        id: 'go-audit',
+        kind: 'acción',
+        title: 'Auditoría e Integraciones',
+        subtitle: 'CSV de accesos y webhooks HMAC de ticketeras',
+        route: '/audit',
+      });
+      actions.unshift({
         id: 'go-demo-live',
         kind: 'acción',
         title: 'Modo Evento en Directo',

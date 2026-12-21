@@ -31,6 +31,7 @@ import { CommandPalette } from './command-palette';
             <a routerLink="/control" routerLinkActive="active">Control</a>
           }
           @if (auth.isOrganizer()) {
+            <a routerLink="/audit" routerLinkActive="active">Auditoría</a>
             <a routerLink="/demo-live" routerLinkActive="active" class="nav-live">Modo Evento en Directo</a>
           }
         </nav>
