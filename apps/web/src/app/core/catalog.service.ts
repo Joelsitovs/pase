@@ -23,6 +23,8 @@ import {
   WebhookDelivery,
   WebhookSyncResult,
   Zone,
+  MagicLinkResponse,
+  MagicPassResponse,
   normalizeFraudAlert,
 } from './models';
 
@@ -226,5 +228,40 @@ export class CatalogService {
 
   resumeGate(gateId: string): Promise<Gate> {
     return this.api.post<Gate>(`/api/v1/gates/${gateId}/resume`, {});
+  }
+
+  createMagicLink(ticketId: string): Promise<MagicLinkResponse> {
+    return this.api.post<MagicLinkResponse>(`/api/v1/tickets/${ticketId}/magic-link`);
+  }
+
+  magicPass(token: string): Promise<MagicPassResponse> {
+    return this.api.get<MagicPassResponse>(`/api/v1/pass/magic/${encodeURIComponent(token)}`);
+  }
+
+  async magicQrToken(token: string): Promise<QrToken> {
+    const raw = await this.api.get<Record<string, unknown>>(`/api/v1/pass/magic/${encodeURIComponent(token)}/qr-token`);
+    return {
+      payload: String(raw['payload'] ?? ''),
+      step: Number(raw['step'] ?? 0),
+      validUntil: String(raw['validUntil'] ?? raw['valid_until'] ?? ''),
+      stepSeconds: Number(raw['stepSeconds'] ?? raw['step_seconds'] ?? 15),
+      serverTime: String(raw['serverTime'] ?? raw['server_time'] ?? ''),
+    };
+  }
+
+  async downloadReceipt(ticketId: string): Promise<Blob> {
+    const response = await fetch(`/api/v1/tickets/${ticketId}/receipt.pdf`, { credentials: 'include' });
+    if (!response.ok) {
+      throw new Error('No se pudo descargar el comprobante');
+    }
+    return response.blob();
+  }
+
+  async downloadMagicReceipt(token: string): Promise<Blob> {
+    const response = await fetch(`/api/v1/pass/magic/${encodeURIComponent(token)}/receipt.pdf`);
+    if (!response.ok) {
+      throw new Error('No se pudo descargar el comprobante');
+    }
+    return response.blob();
   }
 }

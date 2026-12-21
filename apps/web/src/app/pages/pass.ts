@@ -8,7 +8,8 @@ import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { AuthService } from '../core/auth.service';
 import { CatalogService } from '../core/catalog.service';
-import { TICKET_STATUS_LABEL, TRANSFER_STATUS_LABEL, TicketPass, TicketTransfer } from '../core/models';
+import { TICKET_STATUS_LABEL, TRANSFER_STATUS_LABEL, TicketPass, TicketTransfer, reentryPolicyLabel } from '../core/models';
+import { absoluteAppUrl, saveBlob } from '../core/receipt';
 import { ringDashoffset, rotationState, serverOffsetMs } from '../core/qr-rotation';
 import { absoluteTransferUrl, clearTransferLink, readTransferLink, storeTransferLink } from '../core/transfer-link';
 import { connectLiveStream, LiveStreamHandle } from '../core/live-stream';
@@ -66,6 +67,10 @@ const DEMO_RECIPIENT_EMAIL = 'elena.navarro@correo.example.test';
             <dt>Inicio</dt>
             <dd>{{ ticket.event.startsAt | date: 'd MMM · HH:mm' }}</dd>
           </div>
+          <div>
+            <dt>Reentrada</dt>
+            <dd>{{ reentryLabel(ticket) }}</dd>
+          </div>
         </dl>
 
         @if (ticket.status === 'revoked') {
@@ -102,6 +107,8 @@ const DEMO_RECIPIENT_EMAIL = 'elena.navarro@correo.example.test';
           <button type="button" class="ghost-btn" (click)="freezeToken()">
             {{ frozen() ? 'Reanudar rotación' : 'Congelar instantánea' }}
           </button>
+          <button type="button" class="ghost-btn" (click)="openMagicLink()">Enlace mágico</button>
+          <button type="button" class="ghost-btn" (click)="downloadPdf()">Descargar PDF</button>
         </div>
         <code class="token-preview">{{ displayPayload() }}</code>
         }
@@ -216,6 +223,43 @@ export class PassPage implements OnInit, OnDestroy {
 
   statusLabel(ticket: TicketPass): string {
     return TICKET_STATUS_LABEL[ticket.status];
+  }
+
+  reentryLabel(ticket: TicketPass): string {
+    return reentryPolicyLabel(ticket.zone);
+  }
+
+  async openMagicLink(): Promise<void> {
+    const ticket = this.selected();
+    if (!ticket) {
+      return;
+    }
+    try {
+      const link = await this.catalog.createMagicLink(ticket.id);
+      const url = absoluteAppUrl(link.url);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.success('Enlace mágico copiado');
+      } catch {
+        toast.message(url);
+      }
+      window.open(url, '_blank', 'noopener');
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  async downloadPdf(): Promise<void> {
+    const ticket = this.selected();
+    if (!ticket) {
+      return;
+    }
+    try {
+      const blob = await this.catalog.downloadReceipt(ticket.id);
+      saveBlob(blob, `comprobante-${ticket.externalRef || ticket.id}.pdf`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
   }
 
   transferStatus(item: TicketTransfer): string {

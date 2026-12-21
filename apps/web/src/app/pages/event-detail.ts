@@ -4,7 +4,6 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { BrnButton } from '@spartan-ng/brain/button';
 import { BrnInput } from '@spartan-ng/brain/input';
-import { BrnSwitch, BrnSwitchThumb } from '@spartan-ng/brain/switch';
 import { toast } from 'ngx-sonner';
 import { apiErrorMessage } from '../core/api';
 import { AuthService } from '../core/auth.service';
@@ -17,12 +16,14 @@ import {
   TICKET_STATUS_LABEL,
   Ticket,
   Zone,
+  reentryPolicyLabel,
 } from '../core/models';
+import { absoluteAppUrl, saveBlob } from '../core/receipt';
 import { OccupancyChart } from './occupancy-chart';
 
 @Component({
   selector: 'app-event-detail',
-  imports: [DatePipe, FormsModule, RouterLink, BrnButton, BrnInput, BrnSwitch, BrnSwitchThumb, OccupancyChart],
+  imports: [DatePipe, FormsModule, RouterLink, BrnButton, BrnInput, OccupancyChart],
   template: `
     <a routerLink="/eventos" class="back-link">← Eventos</a>
     @if (event(); as ev) {
@@ -62,11 +63,15 @@ import { OccupancyChart } from './occupancy-chart';
               <input brnInput name="zcode" placeholder="Código" [(ngModel)]="zoneForm.code" required />
               <input brnInput name="zcap" type="number" placeholder="Aforo" [(ngModel)]="zoneForm.capacity" required />
               <input brnInput name="zcolor" type="color" [(ngModel)]="zoneForm.colorHex" />
-              <div class="switch-row">
-                <span>Reentrada</span>
-                <brn-switch [checked]="zoneForm.allowReentry" (checkedChange)="zoneForm.allowReentry = $event" aria-label="Permitir reentrada">
-                  <brn-switch-thumb />
-                </brn-switch>
+              <div class="zone-policy-edit">
+                <select name="zpolicy" [(ngModel)]="zoneForm.reentryPolicy" aria-label="Política de reentrada">
+                  <option value="none">Sin reentrada</option>
+                  <option value="limited">Hasta N reentradas</option>
+                  <option value="unlimited">Ilimitada</option>
+                </select>
+                @if (zoneForm.reentryPolicy === 'limited') {
+                  <input brnInput name="zmax" type="number" min="1" placeholder="Máx. reentradas" [(ngModel)]="zoneForm.maxReentries" />
+                }
               </div>
               <button brnButton class="primary-btn" type="submit">Añadir zona</button>
             </form>
@@ -77,17 +82,21 @@ import { OccupancyChart } from './occupancy-chart';
                 <span class="swatch" [style.background]="zone.colorHex"></span>
                 <div>
                   <strong>{{ zone.name }}</strong>
-                  <small>{{ zone.code }} · aforo {{ zone.capacity }}</small>
+                  <small>{{ zone.code }} · aforo {{ zone.capacity }} · {{ policyLabel(zone) }}</small>
                 </div>
                 @if (auth.isOrganizer()) {
-                  <div class="switch-row">
-                    <span>Reentrada</span>
-                    <brn-switch [checked]="zone.allowReentry" (checkedChange)="toggleReentry(zone, $event)" aria-label="Permitir reentrada">
-                      <brn-switch-thumb />
-                    </brn-switch>
+                  <div class="zone-policy-edit">
+                    <select [ngModel]="zone.reentryPolicy" (ngModelChange)="updatePolicy(zone, $event, zone.maxReentries || 1)" [attr.aria-label]="'Política de reentrada de ' + zone.name">
+                      <option value="none">Sin reentrada</option>
+                      <option value="limited">Hasta N reentradas</option>
+                      <option value="unlimited">Ilimitada</option>
+                    </select>
+                    @if (zone.reentryPolicy === 'limited') {
+                      <input brnInput type="number" min="1" [ngModel]="zone.maxReentries" (ngModelChange)="updatePolicy(zone, 'limited', $event)" aria-label="Máximo de reentradas" />
+                    }
                   </div>
                 } @else {
-                  <small>{{ zone.allowReentry ? 'Reentrada sí' : 'Sin reentrada' }}</small>
+                  <small>{{ policyLabel(zone) }}</small>
                 }
               </li>
             }
@@ -166,6 +175,8 @@ import { OccupancyChart } from './occupancy-chart';
                   <td class="row-actions">
                     @if (ticket.status !== 'revoked' && (auth.isOrganizer() || auth.isAttendee())) {
                       <a class="ghost-btn" [routerLink]="['/pass', ticket.id]">QR</a>
+                      <button type="button" class="ghost-btn" (click)="openMagicLink(ticket)">Enlace mágico</button>
+                      <button type="button" class="ghost-btn" (click)="downloadPdf(ticket)">Descargar PDF</button>
                     }
                     @if (auth.isOrganizer() && ticket.status !== 'revoked') {
                       <button type="button" class="ghost-btn danger" (click)="revoke(ticket)">Revocar</button>
@@ -209,7 +220,7 @@ export class EventDetailPage implements OnInit {
   readonly gates = signal<Gate[]>([]);
   readonly tickets = signal<Ticket[]>([]);
   readonly logs = signal<AccessLog[]>([]);
-  zoneForm = { name: '', code: '', capacity: 100, colorHex: '#09090B', allowReentry: false };
+  zoneForm = { name: '', code: '', capacity: 100, colorHex: '#09090B', reentryPolicy: 'none' as Zone['reentryPolicy'], maxReentries: 1 };
   gateForm = { name: '', code: '', zoneId: '' };
   ticketForm = { holderName: '', holderEmail: '', seatLabel: '', zoneId: '' };
 
@@ -227,6 +238,10 @@ export class EventDetailPage implements OnInit {
 
   ticketLabel(ticket: Ticket): string {
     return TICKET_STATUS_LABEL[ticket.status];
+  }
+
+  policyLabel(zone: Zone): string {
+    return reentryPolicyLabel(zone);
   }
 
   zoneName(id: string): string {
@@ -265,20 +280,58 @@ export class EventDetailPage implements OnInit {
       return;
     }
     try {
-      await this.catalog.createZone(eventId, this.zoneForm);
+      await this.catalog.createZone(eventId, {
+        ...this.zoneForm,
+        allowReentry: this.zoneForm.reentryPolicy !== 'none',
+        maxReentries: this.zoneForm.reentryPolicy === 'limited' ? Number(this.zoneForm.maxReentries) || 1 : 0,
+      });
       toast.success('Zona creada');
-      this.zoneForm = { name: '', code: '', capacity: 100, colorHex: '#09090B', allowReentry: false };
+      this.zoneForm = { name: '', code: '', capacity: 100, colorHex: '#09090B', reentryPolicy: 'none', maxReentries: 1 };
       await this.reload();
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
   }
 
-  async toggleReentry(zone: Zone, allowReentry: boolean): Promise<void> {
+  async updatePolicy(zone: Zone, reentryPolicy: Zone['reentryPolicy'], maxReentries: number): Promise<void> {
     try {
-      await this.catalog.updateZone(zone.id, { ...zone, allowReentry });
-      toast.success(allowReentry ? 'Reentrada activada' : 'Reentrada desactivada');
+      const limitedMax = reentryPolicy === 'limited' ? Math.max(1, Number(maxReentries) || 1) : 0;
+      await this.catalog.updateZone(zone.id, {
+        name: zone.name,
+        code: zone.code,
+        capacity: zone.capacity,
+        colorHex: zone.colorHex,
+        reentryPolicy,
+        maxReentries: limitedMax,
+        allowReentry: reentryPolicy !== 'none',
+      });
+      toast.success('Política de reentrada actualizada');
       await this.reload();
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  async openMagicLink(ticket: Ticket): Promise<void> {
+    try {
+      const link = await this.catalog.createMagicLink(ticket.id);
+      const url = absoluteAppUrl(link.url);
+      try {
+        await navigator.clipboard.writeText(url);
+        toast.success('Enlace mágico copiado');
+      } catch {
+        toast.message(url);
+      }
+      window.open(url, '_blank', 'noopener');
+    } catch (err) {
+      toast.error(apiErrorMessage(err));
+    }
+  }
+
+  async downloadPdf(ticket: Ticket): Promise<void> {
+    try {
+      const blob = await this.catalog.downloadReceipt(ticket.id);
+      saveBlob(blob, `comprobante-${ticket.externalRef || ticket.id}.pdf`);
     } catch (err) {
       toast.error(apiErrorMessage(err));
     }
